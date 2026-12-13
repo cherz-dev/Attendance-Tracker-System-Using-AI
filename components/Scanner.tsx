@@ -6,48 +6,88 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const cb = useRef(onCode);
   cb.current = onCode;
-  const [msg, setMsg] = useState("Point the camera at the ID barcode.");
+  const [msg, setMsg] = useState("Starting camera…");
   const last = useRef("");
+  const lastAt = useRef(0);
 
   useEffect(() => {
     let stop = false;
     let scanner: { stop: () => Promise<void> } | null = null;
+
     (async () => {
-      const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import("html5-qrcode");
-      if (stop || !host.current) return;
-      const id = "barcode-region";
-      host.current.id = id;
-      const inst = new Html5Qrcode(id, {
-        formatsToSupport: [
-          Html5QrcodeSupportedFormats.CODE_128,
-          Html5QrcodeSupportedFormats.CODE_39,
-          Html5QrcodeSupportedFormats.CODABAR,
-          Html5QrcodeSupportedFormats.EAN_13,
-          Html5QrcodeSupportedFormats.QR_CODE,
-        ],
-        verbose: false,
-      });
-      scanner = inst;
       try {
-        await inst.start(
-          { facingMode: "environment" },
-          { fps: 8, qrbox: { width: 280, height: 120 } },
-          (text) => {
-            if (text && text !== last.current) {
-              last.current = text;
-              setMsg(`Read ${text}`);
-              cb.current(text);
-              window.setTimeout(() => {
-                if (last.current === text) last.current = "";
-              }, 2500);
+        const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import("html5-qrcode");
+        if (stop || !host.current) return;
+
+        // Clear any previous children so Html5Qrcode can mount cleanly
+        host.current.innerHTML = "";
+        const id = "barcode-region";
+        host.current.id = id;
+
+        const inst = new Html5Qrcode(id, {
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_39,
+            Html5QrcodeSupportedFormats.CODE_93,
+            Html5QrcodeSupportedFormats.CODABAR,
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.ITF,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.UPC_E,
+            Html5QrcodeSupportedFormats.QR_CODE,
+          ],
+          verbose: false,
+          experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+        } as ConstructorParameters<typeof Html5Qrcode>[1]);
+
+        scanner = inst;
+
+        const config = {
+          fps: 15,
+          // Wide box helps 1D ID-card barcodes
+          qrbox: (viewW: number, viewH: number) => ({
+            width: Math.floor(Math.min(viewW * 0.92, 420)),
+            height: Math.floor(Math.min(viewH * 0.35, 160)),
+          }),
+          aspectRatio: 1.777,
+          disableFlip: false,
+        };
+
+        const onSuccess = (text: string) => {
+          const cleaned = text.trim();
+          if (!cleaned) return;
+          const now = Date.now();
+          // Ignore same code for 2s so we don't spam
+          if (cleaned === last.current && now - lastAt.current < 2000) return;
+          last.current = cleaned;
+          lastAt.current = now;
+          setMsg(`Scanned: ${cleaned}`);
+          cb.current(cleaned);
+        };
+
+        try {
+          // Prefer back camera on phones
+          await inst.start({ facingMode: "environment" }, config, onSuccess, () => {});
+          if (!stop) setMsg("Camera ready — hold the ID barcode inside the box.");
+        } catch {
+          // Fallback: any camera / front camera (laptops)
+          try {
+            await inst.start({ facingMode: "user" }, config, onSuccess, () => {});
+            if (!stop) setMsg("Camera ready (front) — hold the barcode steady in good light.");
+          } catch {
+            if (!stop) {
+              setMsg(
+                "Camera blocked or unavailable. Allow camera permission, or type the roll number.",
+              );
             }
-          },
-          () => {},
-        );
+          }
+        }
       } catch {
-        setMsg("Camera blocked or missing. Type the roll number instead.");
+        if (!stop) setMsg("Scanner failed to load. Type the roll number instead.");
       }
     })();
+
     return () => {
       stop = true;
       void scanner?.stop().catch(() => {});
@@ -59,7 +99,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
       <div
         ref={host}
         style={{
-          minHeight: 160,
+          minHeight: 240,
           overflow: "hidden",
           borderRadius: 12,
           border: "1px solid var(--line)",
