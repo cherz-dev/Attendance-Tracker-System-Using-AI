@@ -1,27 +1,21 @@
-# Attendance Tracker System Using AI
+# Attendance Tracker System
 
-College class attendance using the barcode on the student ID card.
+Barcode attendance for class (IST late rules, roles, suspicious same-device scans).
 
-The barcode stores the roll number only. A scan reads that roll number, looks up the student, and marks Present, Late, or Absent using India time.
+## Deploy on Vercel
 
-## Roles
+1. Import this GitHub repo on Vercel (Framework: **Next.js**).
+2. Add env var:
+   - `DATABASE_URL` = Neon connection string for your branch
+3. In Neon SQL Editor, run `migrations/001_schema.sql`.
+4. Deploy. Open the site → **Create account** (first user = admin).
 
-- First account is admin.
-- Later accounts start as student.
-- Admin can set teacher, class rep, or student, and link a login to a roll number.
+## Features
 
-## Rules (IST)
-
-- On or before 8:30: Present
-- After 8:30: Late
-- No morning scan by 9:30: Absent
-- After-break scan from 11:25
-- No second scan by 11:40: After-break absent
-- Same browser scanning two different rolls within 15 minutes: Suspicious
-
-## Pages
-
-- Board: today's class, corrections, message outbox
-- Scan: camera or typed roll number
-- People: student list and role changes
-- My record: percentage, ranking, risk, 3-day gap
+- Login / signup (first account = admin)
+- Add students (admin)
+- Scan barcode or type roll (admin / teacher / rep)
+- Present / Late / Absent by IST
+- Same-device multi-roll → suspicious
+- Absentee message outbox
+- Class ranking + risk (<75%)
