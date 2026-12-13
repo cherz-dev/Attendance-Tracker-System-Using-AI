@@ -7,8 +7,9 @@
     "start": "next start"
   },
   "dependencies": {
+    "@zxing/browser": "^0.1.5",
+    "@zxing/library": "^0.21.3",
     "bcryptjs": "^2.4.3",
-    "html5-qrcode": "^2.3.8",
     "next": "^15.1.0",
     "pg": "^8.13.0",
     "react": "^19.0.0",

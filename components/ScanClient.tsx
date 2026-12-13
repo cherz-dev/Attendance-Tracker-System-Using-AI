@@ -23,16 +23,19 @@ function normalizeRoll(raw: string) {
 
 export function ScanClient() {
   const [roll, setRoll] = useState("");
+  const [decoded, setDecoded] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
   const submit = useCallback(async (raw: string) => {
     const value = normalizeRoll(raw);
-    if (!value || busyRef.current) return;
+    if (!value) return;
+    setDecoded(value);
+    if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
-    setFlash(`Checking ${value}…`);
+    setFlash(`Looking up ${value}…`);
     try {
       const res = await fetch("/api/scan", {
         method: "POST",
@@ -40,19 +43,25 @@ export function ScanClient() {
         body: JSON.stringify({ raw: value, deviceId: deviceId() }),
       });
       const data = await res.json();
-      if (!res.ok || data.error) {
-        setFlash(data.error || data.message || "Failed");
+      if (!res.ok && !data.error) {
+        setFlash("Server error. Check login and database.");
+      } else if (data.error) {
+        setFlash(
+          data.error.includes("No active student")
+            ? `Barcode text is "${value}". No student saved with that roll — add it under People.`
+            : data.error,
+        );
       } else if (data.duplicate) {
         setFlash(`${data.name} already scanned this session.`);
       } else if (data.ok === false) {
-        setFlash(data.error || "Student not found. Add roll under People first.");
+        setFlash(`Barcode text is "${value}". Add this roll under People first.`);
       } else {
         setFlash(
           `${data.name} (${data.roll}) · ${String(data.session).replace("_", " ")} · ${data.status}${data.suspicious ? " · SUSPICIOUS same device" : ""} · ${data.time}`,
         );
       }
     } catch {
-      setFlash("Network / scan failed. Try typing the roll number.");
+      setFlash(`Read "${value}" but the server did not answer. Check internet / login.`);
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -64,10 +73,17 @@ export function ScanClient() {
       <section>
         <h1 style={{ marginTop: 0 }}>Scan ID</h1>
         <p className="muted">
-          Allow camera when the browser asks. Hold the barcode flat in good light. If nothing
-          happens in a few seconds, type the roll number.
+          Show any barcode. The encoded text appears immediately — same as a barcode reader app.
         </p>
         <Scanner onCode={(code) => void submit(code)} />
+        {decoded && (
+          <div className="card" style={{ marginTop: 12 }}>
+            <div className="muted">Decoded barcode</div>
+            <div style={{ fontSize: "1.4rem", fontWeight: 800, letterSpacing: "0.04em" }}>
+              {decoded}
+            </div>
+          </div>
+        )}
       </section>
       <section className="card stack">
         <h2 style={{ margin: 0 }}>Type roll if camera misses</h2>
@@ -90,8 +106,7 @@ export function ScanClient() {
         </form>
         {flash && <p style={{ fontWeight: 600 }}>{flash}</p>}
         <p className="muted">
-          Student must already be added under <strong>People</strong>. Same browser scanning two
-          different rolls within 15 minutes flags both as suspicious.
+          Attendance is marked only if this exact text is saved under People as the roll number.
         </p>
       </section>
     </div>

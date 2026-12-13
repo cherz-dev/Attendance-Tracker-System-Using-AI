@@ -2,8 +2,26 @@
 
 import { useEffect, useRef, useState } from "react";
 
+type BarcodeHit = { rawValue: string };
+type Detector = { detect: (source: HTMLVideoElement) => Promise<BarcodeHit[]> };
+
+const FORMATS = [
+  "code_128",
+  "code_39",
+  "code_93",
+  "codabar",
+  "ean_13",
+  "ean_8",
+  "itf",
+  "upc_a",
+  "upc_e",
+  "qr_code",
+  "data_matrix",
+  "pdf417",
+];
+
 export function Scanner({ onCode }: { onCode: (code: string) => void }) {
-  const host = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const cb = useRef(onCode);
   cb.current = onCode;
   const [msg, setMsg] = useState("Starting camera…");
@@ -12,103 +30,103 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
 
   useEffect(() => {
     let stop = false;
-    let scanner: { stop: () => Promise<void> } | null = null;
+    let stream: MediaStream | null = null;
+    let timer = 0;
+    let zxingControls: { stop: () => void } | null = null;
 
-    (async () => {
-      try {
-        const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import("html5-qrcode");
-        if (stop || !host.current) return;
+    function emit(text: string) {
+      const cleaned = text.trim();
+      if (!cleaned) return;
+      const now = Date.now();
+      if (cleaned === last.current && now - lastAt.current < 1800) return;
+      last.current = cleaned;
+      lastAt.current = now;
+      setMsg(`Barcode text: ${cleaned}`);
+      cb.current(cleaned);
+    }
 
-        // Clear any previous children so Html5Qrcode can mount cleanly
-        host.current.innerHTML = "";
-        const id = "barcode-region";
-        host.current.id = id;
+    async function start() {
+      const video = videoRef.current;
+      if (!video) return;
 
-        const inst = new Html5Qrcode(id, {
-          formatsToSupport: [
-            Html5QrcodeSupportedFormats.CODE_128,
-            Html5QrcodeSupportedFormats.CODE_39,
-            Html5QrcodeSupportedFormats.CODE_93,
-            Html5QrcodeSupportedFormats.CODABAR,
-            Html5QrcodeSupportedFormats.EAN_13,
-            Html5QrcodeSupportedFormats.EAN_8,
-            Html5QrcodeSupportedFormats.ITF,
-            Html5QrcodeSupportedFormats.UPC_A,
-            Html5QrcodeSupportedFormats.UPC_E,
-            Html5QrcodeSupportedFormats.QR_CODE,
-          ],
-          verbose: false,
-          experimentalFeatures: { useBarCodeDetectorIfSupported: true },
-        } as ConstructorParameters<typeof Html5Qrcode>[1]);
-
-        scanner = inst;
-
-        const config = {
-          fps: 15,
-          // Wide box helps 1D ID-card barcodes
-          qrbox: (viewW: number, viewH: number) => ({
-            width: Math.floor(Math.min(viewW * 0.92, 420)),
-            height: Math.floor(Math.min(viewH * 0.35, 160)),
-          }),
-          aspectRatio: 1.777,
-          disableFlip: false,
-        };
-
-        const onSuccess = (text: string) => {
-          const cleaned = text.trim();
-          if (!cleaned) return;
-          const now = Date.now();
-          // Ignore same code for 2s so we don't spam
-          if (cleaned === last.current && now - lastAt.current < 2000) return;
-          last.current = cleaned;
-          lastAt.current = now;
-          setMsg(`Scanned: ${cleaned}`);
-          cb.current(cleaned);
-        };
-
-        try {
-          // Prefer back camera on phones
-          await inst.start({ facingMode: "environment" }, config, onSuccess, () => {});
-          if (!stop) setMsg("Camera ready — hold the ID barcode inside the box.");
-        } catch {
-          // Fallback: any camera / front camera (laptops)
-          try {
-            await inst.start({ facingMode: "user" }, config, onSuccess, () => {});
-            if (!stop) setMsg("Camera ready (front) — hold the barcode steady in good light.");
-          } catch {
-            if (!stop) {
-              setMsg(
-                "Camera blocked or unavailable. Allow camera permission, or type the roll number.",
-              );
-            }
-          }
+      const DetectorCtor = (
+        window as unknown as {
+          BarcodeDetector?: new (opts?: { formats?: string[] }) => Detector;
         }
+      ).BarcodeDetector;
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        });
       } catch {
-        if (!stop) setMsg("Scanner failed to load. Type the roll number instead.");
+        setMsg("Camera blocked. Allow camera in the browser address bar, then refresh.");
+        return;
       }
-    })();
+
+      video.srcObject = stream;
+      video.setAttribute("playsinline", "true");
+      await video.play().catch(() => {});
+      if (stop) return;
+
+      if (DetectorCtor) {
+        setMsg("Camera on — hold the barcode flat. Any barcode text will show here.");
+        const detector = new DetectorCtor({ formats: FORMATS });
+        timer = window.setInterval(async () => {
+          if (stop || video.readyState < 2) return;
+          try {
+            const hits = await detector.detect(video);
+            if (hits[0]?.rawValue) emit(hits[0].rawValue);
+          } catch {
+            /* keep scanning */
+          }
+        }, 180);
+        return;
+      }
+
+      setMsg("Camera on — reading barcode… hold it steady in the light.");
+      try {
+        const { BrowserMultiFormatReader } = await import("@zxing/browser");
+        const reader = new BrowserMultiFormatReader();
+        zxingControls = await reader.decodeFromVideoElement(video, (result) => {
+          if (result) emit(result.getText());
+        });
+      } catch {
+        if (!stop) setMsg("Scanner failed to start. Type the roll number instead.");
+      }
+    }
+
+    void start();
 
     return () => {
       stop = true;
-      void scanner?.stop().catch(() => {});
+      window.clearInterval(timer);
+      zxingControls?.stop();
+      stream?.getTracks().forEach((t) => t.stop());
     };
   }, []);
 
   return (
     <div>
-      <div
-        ref={host}
+      <video
+        ref={videoRef}
+        muted
+        playsInline
+        autoPlay
         style={{
-          minHeight: 240,
-          overflow: "hidden",
+          width: "100%",
+          minHeight: 260,
           borderRadius: 12,
-          border: "1px solid var(--line)",
-          background: "#1c1915",
+          background: "#111",
+          objectFit: "cover",
         }}
       />
-      <p className="muted" style={{ marginTop: 8 }}>
-        {msg}
-      </p>
+      <p style={{ marginTop: 8, fontWeight: 700 }}>{msg}</p>
     </div>
   );
 }
