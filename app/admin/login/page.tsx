@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PasswordField } from "@/components/PasswordField";
+import { FirebaseOtp } from "@/components/FirebaseOtp";
 
 export default function AdminLoginPage() {
   const router = useRouter();
@@ -84,12 +85,14 @@ export default function AdminLoginPage() {
     <main className="shell" style={{ maxWidth: 440, paddingTop: "3rem" }}>
       <div className="card stack" style={{ borderColor: "#9a3412" }}>
         <h1 style={{ margin: 0 }}>Admin desk</h1>
+        <p className="muted">Login with Firebase SMS OTP, or with email and password.</p>
+        <FirebaseOtp />
         {mode === "in" ? (
           <form onSubmit={signIn} className="stack">
             <input type="email" placeholder="Admin email" value={email} onChange={(e) => setEmail(e.target.value)} required />
             <PasswordField value={password} onChange={setPassword} placeholder="Password" required />
             {error && <p className={error.includes("updated") ? "muted" : "error"}>{error}</p>}
-            <button className="btn" disabled={busy} type="submit">{busy ? "Please wait…" : "Enter admin desk"}</button>
+            <button className="btn secondary" disabled={busy} type="submit">{busy ? "Please wait…" : "Email sign in"}</button>
             <button className="btn secondary" type="button" onClick={() => { setMode("forgot"); setError(null); }}>Forgot password</button>
           </form>
         ) : (
