@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { query } from "@/lib/db";
+import { sendOtpEmail } from "@/lib/mail";
 
 export async function POST(req: Request) {
   try {
@@ -31,14 +32,10 @@ export async function POST(req: Request) {
        values ($1, $2, now() + interval '10 minutes')`,
       [clean, hash],
     );
-
-    return NextResponse.json({
-      ok: true,
-      otp: code,
-      note: "No email server is connected, so the OTP is shown here. It expires in 10 minutes.",
-    });
+    await sendOtpEmail(clean, code);
+    return NextResponse.json({ ok: true, sent: true });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "Could not create OTP";
+    const msg = e instanceof Error ? e.message : "Could not send OTP";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }
