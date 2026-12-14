@@ -4,7 +4,7 @@ import { recordScan } from "@/lib/attendance";
 
 export async function POST(req: Request) {
   try {
-    const user = await requireUser(["admin", "teacher", "rep"]);
+    const user = await requireUser();
     const { raw, deviceId } = await req.json();
     const result = await recordScan(String(raw ?? ""), String(deviceId ?? "unknown-device"), user);
     return NextResponse.json(result);
