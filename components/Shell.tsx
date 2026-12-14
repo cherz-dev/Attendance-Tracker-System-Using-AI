@@ -20,10 +20,11 @@ export function Shell({
     { href: "/people", label: "People" },
     { href: "/ranking", label: "Ranking" },
   ];
+  if (role === "admin") links.push({ href: "/admin", label: "Admin" });
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
+    router.push(role === "admin" ? "/admin/login" : "/login");
     router.refresh();
   }
 
