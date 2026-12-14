@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { PasswordField } from "@/components/PasswordField";
 
 export default function AdminLoginPage() {
   const router = useRouter();
@@ -10,7 +11,7 @@ export default function AdminLoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [otp, setOtp] = useState("");
-  const [shown, setShown] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -38,7 +39,7 @@ export default function AdminLoginPage() {
   async function sendOtp() {
     setBusy(true);
     setError(null);
-    setShown(null);
+    setSent(false);
     try {
       const res = await fetch("/api/auth/forgot", {
         method: "POST",
@@ -47,7 +48,7 @@ export default function AdminLoginPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed");
-      setShown(data.otp);
+      setSent(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed");
     } finally {
@@ -68,7 +69,7 @@ export default function AdminLoginPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed");
       setMode("in");
-      setShown(null);
+      setSent(false);
       setOtp("");
       setPassword("");
       setError("Password updated. Sign in.");
@@ -82,18 +83,11 @@ export default function AdminLoginPage() {
   return (
     <main className="shell" style={{ maxWidth: 440, paddingTop: "3rem" }}>
       <div className="card stack" style={{ borderColor: "#9a3412" }}>
-        <div>
-          <div className="muted" style={{ fontWeight: 700, textTransform: "uppercase" }}>
-            Full control
-          </div>
-          <h1 style={{ margin: "0.25rem 0" }}>Admin desk</h1>
-          <p className="muted">Students do not log in. They open Scan and show the ID.</p>
-        </div>
-
+        <h1 style={{ margin: 0 }}>Admin desk</h1>
         {mode === "in" ? (
           <form onSubmit={signIn} className="stack">
             <input type="email" placeholder="Admin email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-            <input type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+            <PasswordField value={password} onChange={setPassword} placeholder="Password" required />
             {error && <p className={error.includes("updated") ? "muted" : "error"}>{error}</p>}
             <button className="btn" disabled={busy} type="submit">{busy ? "Please wait…" : "Enter admin desk"}</button>
             <button className="btn secondary" type="button" onClick={() => { setMode("forgot"); setError(null); }}>Forgot password</button>
@@ -101,23 +95,16 @@ export default function AdminLoginPage() {
         ) : (
           <form onSubmit={reset} className="stack">
             <input type="email" placeholder="Admin email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-            <button className="btn secondary" type="button" disabled={busy || !email} onClick={() => void sendOtp()}>
-              Send OTP
-            </button>
-            {shown && (
-              <p style={{ fontWeight: 800, fontSize: "1.4rem", letterSpacing: "0.2em" }}>
-                OTP {shown}
-              </p>
-            )}
-            <input placeholder="Enter OTP" value={otp} onChange={(e) => setOtp(e.target.value)} required />
-            <input type="password" placeholder="New password (8+)" value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} required />
+            <button className="btn secondary" type="button" disabled={busy || !email} onClick={() => void sendOtp()}>Email me an OTP</button>
+            {sent && <p className="good">OTP sent to {email}. Check inbox and spam. It expires in 10 minutes.</p>}
+            <input placeholder="OTP from email" value={otp} onChange={(e) => setOtp(e.target.value)} required />
+            <PasswordField value={password} onChange={setPassword} placeholder="New password (8+)" required minLength={8} />
             {error && <p className="error">{error}</p>}
             <button className="btn" disabled={busy} type="submit">Set new password</button>
             <button className="btn secondary" type="button" onClick={() => setMode("in")}>Back to sign in</button>
           </form>
         )}
-
-        <Link href="/scan" className="muted" style={{ textAlign: "center" }}>Student? Scan without login</Link>
+        <Link href="/scan" className="muted" style={{ textAlign: "center" }}>Student scan</Link>
       </div>
     </main>
   );

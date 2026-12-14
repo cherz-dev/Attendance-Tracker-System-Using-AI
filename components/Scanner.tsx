@@ -6,18 +6,8 @@ type Hit = { rawValue: string };
 type Detector = { detect: (source: CanvasImageSource) => Promise<Hit[]> };
 
 const FORMATS = [
-  "code_128",
-  "code_39",
-  "code_93",
-  "codabar",
-  "ean_13",
-  "ean_8",
-  "itf",
-  "upc_a",
-  "upc_e",
-  "qr_code",
-  "data_matrix",
-  "pdf417",
+  "code_128", "code_39", "code_93", "codabar", "ean_13", "ean_8",
+  "itf", "upc_a", "upc_e", "qr_code",
 ];
 
 export function Scanner({ onCode }: { onCode: (code: string) => void }) {
@@ -40,48 +30,44 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
     cb.current(cleaned);
   }
 
+  function cropBand(video: HTMLVideoElement) {
+    const canvas = document.createElement("canvas");
+    const x = video.videoWidth * 0.06;
+    const y = video.videoHeight * 0.4;
+    const w = video.videoWidth * 0.88;
+    const h = video.videoHeight * 0.18;
+    canvas.width = Math.max(1, Math.floor(w * 2));
+    canvas.height = Math.max(1, Math.floor(h * 2));
+    const ctx = canvas.getContext("2d");
+    if (!ctx || w < 2) return null;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(video, x, y, w, h, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+
   useEffect(() => {
     let stop = false;
     let stream: MediaStream | null = null;
     let timer = 0;
-    let zxingStop: { stop: () => void } | null = null;
 
     async function start() {
       const video = videoRef.current;
       if (!video) return;
-
-      const DetectorCtor = (
-        window as unknown as {
-          BarcodeDetector?: new (opts?: { formats?: string[] }) => Detector;
-        }
-      ).BarcodeDetector;
+      const DetectorCtor = (window as unknown as { BarcodeDetector?: new (o?: { formats?: string[] }) => Detector }).BarcodeDetector;
       if (DetectorCtor) detectorRef.current = new DetectorCtor({ formats: FORMATS });
 
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
-          video: {
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-            facingMode: "environment",
-          },
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
         });
       } catch {
         try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: false,
-            video: { width: { ideal: 1280 }, height: { ideal: 720 } },
-          });
+          stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
         } catch {
-          setMsg("Camera blocked. Allow camera, or use Take photo.");
+          setMsg("Camera blocked. Allow camera, or upload a photo of the barcode only.");
           return;
         }
-      }
-
-      const track = stream.getVideoTracks()[0];
-      const caps = track.getCapabilities?.() as { focusMode?: string[] } | undefined;
-      if (caps?.focusMode?.includes("continuous")) {
-        await track.applyConstraints({ advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet] }).catch(() => {});
       }
 
       video.srcObject = stream;
@@ -89,140 +75,80 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
       video.setAttribute("playsinline", "true");
       await video.play().catch(() => {});
       if (stop) return;
-      setMsg("Hold the barcode flat, filling the box. Laptop: move it slowly closer.");
+      setMsg("Line ONLY the barcode inside the bright strip. Cover the photo and other text.");
 
-      if (detectorRef.current) {
-        timer = window.setInterval(async () => {
-          if (stop || video.readyState < 2 || !detectorRef.current) return;
+      timer = window.setInterval(async () => {
+        if (stop || video.readyState < 2) return;
+        const band = cropBand(video);
+        if (!band) return;
+        if (detectorRef.current) {
           try {
-            const hits = await detectorRef.current.detect(video);
-            if (hits[0]?.rawValue) emit(hits[0].rawValue);
-          } catch {
-            /* keep going */
-          }
-        }, 120);
-      }
-
-      try {
-        const { BrowserMultiFormatReader } = await import("@zxing/browser");
-        const { DecodeHintType, BarcodeFormat } = await import("@zxing/library");
-        const hints = new Map();
-        hints.set(DecodeHintType.TRY_HARDER, true);
-        hints.set(DecodeHintType.POSSIBLE_FORMATS, [
-          BarcodeFormat.CODE_128,
-          BarcodeFormat.CODE_39,
-          BarcodeFormat.CODABAR,
-          BarcodeFormat.EAN_13,
-          BarcodeFormat.QR_CODE,
-          BarcodeFormat.ITF,
-        ]);
-        const reader = new BrowserMultiFormatReader(hints, 80);
-        zxingStop = await reader.decodeFromVideoElement(video, (result) => {
+            const hits = await detectorRef.current.detect(band);
+            if (hits[0]?.rawValue) {
+              emit(hits[0].rawValue);
+              return;
+            }
+          } catch { /* retry */ }
+        }
+        try {
+          const { BrowserMultiFormatReader } = await import("@zxing/browser");
+          const reader = new BrowserMultiFormatReader(undefined, 120);
+          const result = await reader.decodeFromCanvas(band);
           if (result) emit(result.getText());
-        });
-      } catch {
-        /* detector may still work */
-      }
+        } catch { /* no code in this frame */ }
+      }, 250);
     }
 
     void start();
     return () => {
       stop = true;
       window.clearInterval(timer);
-      zxingStop?.stop();
       stream?.getTracks().forEach((t) => t.stop());
     };
   }, []);
-
-  async function decodeStill(source: CanvasImageSource | HTMLImageElement) {
-    if (detectorRef.current) {
-      try {
-        const hits = await detectorRef.current.detect(source as CanvasImageSource);
-        if (hits[0]?.rawValue) {
-          emit(hits[0].rawValue);
-          return;
-        }
-      } catch {
-        /* fall through */
-      }
-    }
-    const { BrowserMultiFormatReader } = await import("@zxing/browser");
-    const reader = new BrowserMultiFormatReader();
-    if (source instanceof HTMLImageElement) {
-      const result = await reader.decodeFromImageElement(source);
-      emit(result.getText());
-      return;
-    }
-    setMsg("Could not read that frame. Fill the camera with the barcode and try again.");
-  }
-
-  async function snap() {
-    const video = videoRef.current;
-    if (!video || video.readyState < 2) {
-      setMsg("Camera is not ready yet.");
-      return;
-    }
-    const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0);
-    setMsg("Reading the photo…");
-    try {
-      await decodeStill(canvas);
-    } catch {
-      setMsg("No barcode in that photo. Move closer, more light, barcode horizontal.");
-    }
-  }
 
   async function onFile(file: File | undefined) {
     if (!file) return;
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.src = url;
-    await img.decode().catch(() => {});
-    setMsg("Reading the photo…");
     try {
-      await decodeStill(img);
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      const x = img.width * 0.05;
+      const y = img.height * 0.35;
+      const w = img.width * 0.9;
+      const h = img.height * 0.28;
+      canvas.width = Math.floor(w);
+      canvas.height = Math.floor(h);
+      canvas.getContext("2d")?.drawImage(img, x, y, w, h, 0, 0, canvas.width, canvas.height);
+      if (detectorRef.current) {
+        const hits = await detectorRef.current.detect(canvas);
+        if (hits[0]?.rawValue) {
+          emit(hits[0].rawValue);
+          return;
+        }
+      }
+      const { BrowserMultiFormatReader } = await import("@zxing/browser");
+      const result = await new BrowserMultiFormatReader().decodeFromImageElement(img);
+      emit(result.getText());
     } catch {
-      setMsg("No barcode in that photo.");
+      setMsg("Could not read a barcode. Crop the photo so only the barcode lines are visible.");
     } finally {
       URL.revokeObjectURL(url);
     }
   }
 
   return (
-    <div>
-      <video
-        ref={videoRef}
-        muted
-        playsInline
-        autoPlay
-        style={{
-          width: "100%",
-          minHeight: 280,
-          borderRadius: 12,
-          background: "#111",
-          objectFit: "cover",
-        }}
-      />
+    <div style={{ position: "relative" }}>
+      <video ref={videoRef} muted playsInline autoPlay style={{ width: "100%", minHeight: 280, borderRadius: 12, background: "#111", objectFit: "cover" }} />
+      <div style={{ pointerEvents: "none", position: "absolute", inset: 0, borderRadius: 12, boxShadow: "inset 0 0 0 2000px rgba(0,0,0,0.45)", clipPath: "polygon(0 0, 100% 0, 100% 40%, 6% 40%, 6% 58%, 94% 58%, 94% 40%, 100% 40%, 100% 100%, 0 100%)" }} />
+      <div style={{ pointerEvents: "none", position: "absolute", left: "6%", right: "6%", top: "40%", height: "18%", border: "3px solid #fbbf24", borderRadius: 8 }} />
       <p style={{ marginTop: 8, fontWeight: 700 }}>{msg}</p>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <button className="btn" type="button" onClick={() => void snap()}>
-          Snap and read
-        </button>
-        <label className="btn secondary" style={{ cursor: "pointer" }}>
-          Upload ID photo
-          <input
-            type="file"
-            accept="image/*"
-            capture="environment"
-            hidden
-            onChange={(e) => void onFile(e.target.files?.[0])}
-          />
-        </label>
-      </div>
+      <label className="btn secondary" style={{ cursor: "pointer" }}>
+        Upload barcode photo
+        <input type="file" accept="image/*" capture="environment" hidden onChange={(e) => void onFile(e.target.files?.[0])} />
+      </label>
     </div>
   );
 }

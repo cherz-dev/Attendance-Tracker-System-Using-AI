@@ -3,15 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
-export function Shell({
-  name,
-  role,
-  children,
-}: {
-  name: string;
-  role: string;
-  children: React.ReactNode;
-}) {
+export function Shell({ name, role, children }: { name: string; role: string; children: React.ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   const links = [
@@ -19,6 +11,7 @@ export function Shell({
     { href: "/scan", label: "Scan" },
     { href: "/people", label: "People" },
     { href: "/ranking", label: "Ranking" },
+    { href: "/reports", label: "Reports" },
   ];
   if (role === "admin") links.push({ href: "/admin", label: "Admin" });
 
@@ -37,15 +30,11 @@ export function Shell({
         </div>
         <nav>
           {links.map((l) => (
-            <Link key={l.href} href={l.href} className={path === l.href ? "active" : ""}>
-              {l.label}
-            </Link>
+            <Link key={l.href} href={l.href} className={path === l.href ? "active" : ""}>{l.label}</Link>
           ))}
         </nav>
         <span className="muted">{name}</span>
-        <button className="btn secondary" type="button" onClick={() => void logout()}>
-          Logout
-        </button>
+        <button className="btn secondary" type="button" onClick={() => void logout()}>Logout</button>
       </header>
       <main className="shell">{children}</main>
     </div>

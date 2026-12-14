@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { PasswordField } from "@/components/PasswordField";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -35,19 +36,12 @@ export default function LoginPage() {
   return (
     <main className="shell" style={{ maxWidth: 440, paddingTop: "3rem" }}>
       <div className="card stack">
-        <div>
-          <div className="muted" style={{ fontWeight: 700, textTransform: "uppercase" }}>
-            Teachers and class reps
-          </div>
-          <h1 style={{ margin: "0.25rem 0" }}>Staff desk</h1>
-          <p className="muted">Students do not need an account. They scan the ID directly.</p>
-        </div>
-        <Link href="/scan" className="btn" style={{ textAlign: "center" }}>
-          Student scan — no login
-        </Link>
+        <h1 style={{ margin: 0 }}>Staff desk</h1>
+        <p className="muted">Students do not log in. The site opens straight on Scan.</p>
+        <Link href="/scan" className="btn" style={{ textAlign: "center" }}>Open student scan</Link>
         <form onSubmit={submit} className="stack">
           <input type="email" placeholder="Staff email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-          <input type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+          <PasswordField value={password} onChange={setPassword} placeholder="Password" required />
           {error && <p className="error">{error}</p>}
           <button className="btn secondary" disabled={busy} type="submit">{busy ? "Please wait…" : "Staff sign in"}</button>
         </form>
