@@ -77,6 +77,9 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
       if (stop) return;
       setMsg("Line ONLY the barcode inside the bright strip. Cover the photo and other text.");
 
+      const { BrowserMultiFormatReader } = await import("@zxing/browser");
+      const reader = new BrowserMultiFormatReader();
+
       timer = window.setInterval(async () => {
         if (stop || video.readyState < 2) return;
         const band = cropBand(video);
@@ -91,8 +94,6 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
           } catch { /* retry */ }
         }
         try {
-          const { BrowserMultiFormatReader } = await import("@zxing/browser");
-          const reader = new BrowserMultiFormatReader(undefined, 120);
           const result = await reader.decodeFromCanvas(band);
           if (result) emit(result.getText());
         } catch { /* no code in this frame */ }
