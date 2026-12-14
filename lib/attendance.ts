@@ -33,9 +33,6 @@ export function classify(minutes: number) {
 }
 
 export async function recordScan(raw: string, deviceId: string, user: User) {
-  if (!["admin", "teacher", "rep"].includes(user.role)) {
-    throw new Error("Not allowed");
-  }
   const roll = raw.trim().toUpperCase().replace(/^\*|\*$/g, "").replace(/\s/g, "");
   const found = await query<{ roll_no: string; name: string }>(
     `select roll_no, name from students where roll_no = $1 and active = true`,
