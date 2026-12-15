@@ -46,16 +46,8 @@ async function resolveStudent(raw: string) {
     if (found[0]) return found[0];
   }
 
-  // Fallback: candidate contains or ends with a known roll
-  const all = await query<{ roll_no: string; name: string }>(
-    `select roll_no, name from students where active = true`,
-  );
-  for (const s of all) {
-    const r = s.roll_no.toUpperCase();
-    for (const c of candidates) {
-      if (c === r || c.endsWith(r) || c.includes(r)) return s;
-    }
-  }
+  // No fuzzy "contains / endsWith" matching: a wrongly decoded string that merely CONTAINS
+  // some roll would silently mark the wrong student. Exact match only.
   return null;
 }
 
