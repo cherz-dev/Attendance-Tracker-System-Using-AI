@@ -12,21 +12,16 @@ type DetectorCtor = {
 type ZReader = { decodeFromCanvas: (c: HTMLCanvasElement) => { getText?: () => string } | null };
 type Region = { x: number; y: number; w: number; h: number };
 
-const FORMATS = [
-  "code_128",
-  "code_39",
-  "code_93",
-  "codabar",
-  "ean_13",
-  "ean_8",
-  "itf",
-  "upc_a",
-  "upc_e",
-  "qr_code",
-];
+// ONLY the barcode types ID cards use. Loose types (ITF, Codabar, EAN, UPC, QR) have no
+// start/stop or checksum protection, so they "read" random text/lines on the card as fake codes.
+// If your ID uses another type, add it here (native names) AND in ensureReader() below.
+const FORMATS = ["code_128", "code_39"];
+
+// Roll pattern used across the app (see lib/barcode.ts). A pattern match needs fewer confirmations.
+const ROLL_RE = /^[A-Z]\d{2}[A-Z]{2,5}\d{2,5}$/;
 
 // Same strip is drawn on screen AND cropped for decoding, so they always match.
-const STRIP = { top: 0.32, height: 0.36 };
+const STRIP = { top: 0.36, height: 0.28 };
 const FULL: Region = { x: 0, y: 0, w: 1, h: 1 };
 const BAND: Region = { x: 0.03, y: STRIP.top, w: 0.94, h: STRIP.height };
 
@@ -168,18 +163,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
       import("@zxing/library"),
     ]);
     const hints = new Map();
-    hints.set(DecodeHintType.POSSIBLE_FORMATS, [
-      BarcodeFormat.CODE_128,
-      BarcodeFormat.CODE_39,
-      BarcodeFormat.CODE_93,
-      BarcodeFormat.CODABAR,
-      BarcodeFormat.EAN_13,
-      BarcodeFormat.EAN_8,
-      BarcodeFormat.ITF,
-      BarcodeFormat.UPC_A,
-      BarcodeFormat.UPC_E,
-      BarcodeFormat.QR_CODE,
-    ]);
+    hints.set(DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.CODE_128, BarcodeFormat.CODE_39]);
     hints.set(DecodeHintType.TRY_HARDER, true);
     readerRef.current = new BrowserMultiFormatReader(hints) as unknown as ZReader;
     return readerRef.current;
@@ -205,22 +189,34 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
     return null;
   }
 
-  /** Try several crops / contrast variants of one frame until one decodes. */
-  async function decodeSource(source: CanvasImageSource, sw: number, sh: number) {
-    const attempts: [Region, boolean, boolean][] = [
-      [FULL, false, false],
-      [BAND, false, true],
-      [FULL, false, true],
-      [BAND, true, true], // mirrored feeds (some virtual / external cams)
-      [FULL, true, false],
-    ];
-    for (const [region, flip, normalize] of attempts) {
-      const c = drawRegion(source, sw, sh, region, flip, normalize);
+  /** Decode ONLY the yellow strip. Nothing outside it (text, photo, logo) is ever looked at. */
+  async function decodeStrip(source: CanvasImageSource, sw: number, sh: number) {
+    for (const normalize of [false, true]) {
+      const c = drawRegion(source, sw, sh, BAND, false, normalize);
       if (!c) continue;
       const text = await decodeCanvas(c);
       if (text) return text;
     }
     return null;
+  }
+
+  /** A read only counts after the SAME text is seen several times: real barcodes repeat, noise doesn't. */
+  const votes = useRef<{ v: string; t: number }[]>([]);
+  function handleRead(raw: string) {
+    const v = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (v.length < 5) return;
+    const now = Date.now();
+    votes.current = votes.current.filter((x) => now - x.t < 2500);
+    votes.current.push({ v, t: now });
+    const n = votes.current.filter((x) => x.v === v).length;
+    const need = ROLL_RE.test(v) ? 2 : 3;
+    if (n >= need) {
+      votes.current = [];
+      setInfo(`Raw read: ${raw}`);
+      emit(v);
+    } else {
+      setMsg(`Reading… ${v} (${n}/${need})`);
+    }
   }
 
   useEffect(() => {
@@ -266,31 +262,18 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
 
       setInfo(
         `${track?.label || "Camera"} · ${video.videoWidth}×${video.videoHeight} · ${
-          detectorRef.current ? "native detector + ZXing" : "ZXing"
+          detectorRef.current ? "native + ZXing" : "ZXing"
         }`,
       );
-      setHint("Hold the card 20–30 cm away, barcode flat & horizontal inside the yellow strip. Avoid glare on the laminate.");
+      setHint("Make the barcode fill the yellow strip width, flat & horizontal. 20–30 cm away, no glare on the laminate. Only the strip is read.");
       setMsg("Put ONLY the barcode lines inside the yellow strip.");
 
       timer = window.setInterval(async () => {
         if (stop || busy.current || video.readyState < 2 || !video.videoWidth) return;
         busy.current = true;
         try {
-          // Fast path: let the browser's native detector read the live video directly.
-          const det = detectorRef.current;
-          if (det) {
-            try {
-              const hits = await det.detect(video);
-              if (hits[0]?.rawValue) {
-                emit(hits[0].rawValue);
-                return;
-              }
-            } catch {
-              /* ignore */
-            }
-          }
-          const text = await decodeSource(video, video.videoWidth, video.videoHeight);
-          if (text && !stop) emit(text);
+          const text = await decodeStrip(video, video.videoWidth, video.videoHeight);
+          if (text && !stop) handleRead(text);
         } finally {
           busy.current = false;
         }
