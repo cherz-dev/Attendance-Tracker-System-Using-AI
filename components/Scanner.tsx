@@ -29,6 +29,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
   const lastAt = useRef(0);
   const detectorRef = useRef<Detector | null>(null);
   const busy = useRef(false);
+  const readerRef = useRef<{ decodeFromCanvas: (c: HTMLCanvasElement) => unknown } | null>(null);
 
   function emit(text: string) {
     const cleaned = cleanBarcodeDisplay(text);
@@ -80,7 +81,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
     return enhance(canvas);
   }
 
-  async function tryDecode(canvas: HTMLCanvasElement, reader: { decodeFromCanvas: (c: HTMLCanvasElement) => Promise<unknown> }) {
+  async function tryDecode(canvas: HTMLCanvasElement) {
     if (detectorRef.current) {
       try {
         const hits = await detectorRef.current.detect(canvas);
@@ -92,8 +93,13 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
         /* */
       }
     }
+    const reader = readerRef.current;
+    if (!reader) return false;
     try {
-      const result = (await reader.decodeFromCanvas(canvas)) as { getText?: () => string } | null;
+      const raw = reader.decodeFromCanvas(canvas);
+      const result = (raw && typeof (raw as Promise<unknown>).then === "function"
+        ? await (raw as Promise<unknown>)
+        : raw) as { getText?: () => string } | null;
       const text = result?.getText?.();
       if (text) {
         emit(text);
@@ -153,7 +159,9 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
       setMsg("Put ONLY the barcode lines inside the yellow strip.");
 
       const { BrowserMultiFormatReader } = await import("@zxing/browser");
-      const reader = new BrowserMultiFormatReader();
+      readerRef.current = new BrowserMultiFormatReader() as {
+        decodeFromCanvas: (c: HTMLCanvasElement) => unknown;
+      };
 
       const regions = [
         { y: 0.38, h: 0.24 },
@@ -168,7 +176,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
           for (const r of regions) {
             for (const flip of [false, true]) {
               const band = makeCrop(video, r.y, r.h, flip);
-              if (band && (await tryDecode(band, reader))) return;
+              if (band && (await tryDecode(band))) return;
             }
           }
         } finally {
@@ -222,9 +230,14 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
         }
         try {
           const { BrowserMultiFormatReader } = await import("@zxing/browser");
-          const result = await new BrowserMultiFormatReader().decodeFromCanvas(canvas);
-          if (result) {
-            emit(result.getText());
+          const reader = new BrowserMultiFormatReader();
+          const raw = reader.decodeFromCanvas(canvas) as unknown;
+          const result = (raw && typeof (raw as Promise<unknown>).then === "function"
+            ? await (raw as Promise<unknown>)
+            : raw) as { getText?: () => string } | null;
+          const text = result?.getText?.();
+          if (text) {
+            emit(text);
             return;
           }
         } catch {
