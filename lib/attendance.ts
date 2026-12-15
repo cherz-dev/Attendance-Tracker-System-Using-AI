@@ -1,5 +1,6 @@
 import { query } from "./db";
 import type { User } from "./auth";
+import { barcodeCandidates } from "./barcode";
 
 export function istParts(d = new Date()) {
   const parts = new Intl.DateTimeFormat("en-GB", {
@@ -32,13 +33,39 @@ export function classify(minutes: number) {
   };
 }
 
-export async function recordScan(raw: string, deviceId: string, user: User) {
-  const roll = raw.trim().toUpperCase().replace(/^\*|\*$/g, "").replace(/\s/g, "");
-  const found = await query<{ roll_no: string; name: string }>(
-    `select roll_no, name from students where roll_no = $1 and active = true`,
-    [roll],
+async function resolveStudent(raw: string) {
+  const candidates = barcodeCandidates(raw);
+  if (candidates.length === 0) return null;
+
+  // Exact match any candidate
+  for (const roll of candidates) {
+    const found = await query<{ roll_no: string; name: string }>(
+      `select roll_no, name from students where roll_no = $1 and active = true`,
+      [roll],
+    );
+    if (found[0]) return found[0];
+  }
+
+  // Fallback: candidate contains or ends with a known roll
+  const all = await query<{ roll_no: string; name: string }>(
+    `select roll_no, name from students where active = true`,
   );
-  if (!found[0]) return { ok: false as const, error: `No active student for ${roll}` };
+  for (const s of all) {
+    const r = s.roll_no.toUpperCase();
+    for (const c of candidates) {
+      if (c === r || c.endsWith(r) || c.includes(r)) return s;
+    }
+  }
+  return null;
+}
+
+export async function recordScan(raw: string, deviceId: string, user: User) {
+  const found = await resolveStudent(raw);
+  if (!found) {
+    const shown = barcodeCandidates(raw)[0] || raw.trim().toUpperCase();
+    return { ok: false as const, error: `No active student for ${shown}` };
+  }
+  const roll = found.roll_no;
 
   const clock = istParts();
   const cls = classify(clock.minutes);
@@ -53,7 +80,7 @@ export async function recordScan(raw: string, deviceId: string, user: User) {
     return {
       ok: true as const,
       duplicate: true,
-      name: found[0].name,
+      name: found.name,
       roll,
       status: cls.status,
       session: cls.session,
@@ -85,7 +112,7 @@ export async function recordScan(raw: string, deviceId: string, user: User) {
   }
 
   if (cls.status === "late") {
-    const body = `Late for the class: ${found[0].name} (${roll}) at ${clock.label} IST`;
+    const body = `Late for the class: ${found.name} (${roll}) at ${clock.label} IST`;
     await query(
       `insert into outbox (kind, body, day_key, created_by) values ('late', $1, $2, $3)`,
       [body, clock.dayKey, user.email],
@@ -95,7 +122,7 @@ export async function recordScan(raw: string, deviceId: string, user: User) {
   return {
     ok: true as const,
     duplicate: false,
-    name: found[0].name,
+    name: found.name,
     roll,
     status: cls.status,
     session: cls.session,
@@ -192,7 +219,7 @@ export async function saveStudent(data: {
   course: string;
   parentPhone?: string;
 }) {
-  const roll = data.rollNo.trim().toUpperCase().replace(/^\*|\*$/g, "");
+  const roll = data.rollNo.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
   await query(
     `insert into students (roll_no, name, course, parent_phone)
      values ($1, $2, $3, $4)

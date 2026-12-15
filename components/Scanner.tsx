@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { cleanBarcodeDisplay } from "@/lib/barcode";
 
 type Hit = { rawValue: string };
 type Detector = { detect: (source: CanvasImageSource) => Promise<Hit[]> };
@@ -23,49 +24,61 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
   const cb = useRef(onCode);
   cb.current = onCode;
   const [msg, setMsg] = useState("Starting camera…");
-  const [facing, setFacing] = useState<"user" | "environment" | "unknown">("unknown");
+  const [hint, setHint] = useState("");
   const last = useRef("");
   const lastAt = useRef(0);
   const detectorRef = useRef<Detector | null>(null);
   const busy = useRef(false);
 
   function emit(text: string) {
-    const cleaned = text.trim().replace(/\s+/g, "");
-    if (!cleaned) return;
+    const cleaned = cleanBarcodeDisplay(text);
+    if (!cleaned || cleaned.length < 4) return;
     const now = Date.now();
-    if (cleaned === last.current && now - lastAt.current < 1800) return;
+    if (cleaned === last.current && now - lastAt.current < 2000) return;
     last.current = cleaned;
     lastAt.current = now;
-    setMsg(`Barcode text: ${cleaned}`);
+    setMsg(`Barcode: ${cleaned}`);
     cb.current(cleaned);
   }
 
-  /** Crop the yellow strip. Also return a horizontally flipped copy for front-camera mirror. */
-  function cropBands(video: HTMLVideoElement) {
-    const x = video.videoWidth * 0.04;
-    const y = video.videoHeight * 0.38;
-    const w = video.videoWidth * 0.92;
-    const h = video.videoHeight * 0.22;
-    if (w < 2 || h < 2) return [];
+  function enhance(canvas: HTMLCanvasElement) {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return canvas;
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      // boost contrast for thin barcode lines on laptop cams
+      const v = g < 140 ? Math.max(0, g * 0.55) : Math.min(255, g * 1.35);
+      d[i] = d[i + 1] = d[i + 2] = v;
+    }
+    ctx.putImageData(img, 0, 0);
+    return canvas;
+  }
 
-    const make = (flip: boolean) => {
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.floor(w * 2.2));
-      canvas.height = Math.max(1, Math.floor(h * 2.2));
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return null;
-      ctx.imageSmoothingEnabled = false;
-      if (flip) {
-        ctx.translate(canvas.width, 0);
-        ctx.scale(-1, 1);
-      }
-      ctx.drawImage(video, x, y, w, h, 0, 0, canvas.width, canvas.height);
-      return canvas;
-    };
-
-    const normal = make(false);
-    const mirrored = make(true);
-    return [normal, mirrored].filter(Boolean) as HTMLCanvasElement[];
+  function makeCrop(
+    video: HTMLVideoElement,
+    yRatio: number,
+    hRatio: number,
+    flip: boolean,
+  ) {
+    const x = video.videoWidth * 0.03;
+    const y = video.videoHeight * yRatio;
+    const w = video.videoWidth * 0.94;
+    const h = video.videoHeight * hRatio;
+    if (w < 8 || h < 8) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.floor(w * 2.5));
+    canvas.height = Math.max(1, Math.floor(h * 2.5));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.imageSmoothingEnabled = false;
+    if (flip) {
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, x, y, w, h, 0, 0, canvas.width, canvas.height);
+    return enhance(canvas);
   }
 
   async function tryDecode(
@@ -80,7 +93,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
           return true;
         }
       } catch {
-        /* continue */
+        /* */
       }
     }
     try {
@@ -90,7 +103,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
         return true;
       }
     } catch {
-      /* no code */
+      /* */
     }
     return false;
   }
@@ -109,7 +122,6 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
       ).BarcodeDetector;
       if (DetectorCtor) detectorRef.current = new DetectorCtor({ formats: FORMATS });
 
-      // Prefer back camera; fall back to any camera (laptop front cam).
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
@@ -123,56 +135,50 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: false,
-            video: {
-              facingMode: "user",
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-            },
+            video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
           });
+          setHint("Front camera: hold card close, barcode in yellow box. Or use Upload.");
         } catch {
           try {
             stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
           } catch {
-            setMsg("Camera blocked. Allow camera, or use Upload barcode photo.");
+            setMsg("Camera blocked. Use Upload barcode photo.");
             return;
           }
         }
       }
 
-      const track = stream.getVideoTracks()[0];
-      const settings = track?.getSettings?.() || {};
-      const mode = (settings.facingMode as string) || "";
-      const isFront = mode === "user" || (!mode && /front|facetime|integrated/i.test(track?.label || ""));
-      setFacing(isFront ? "user" : mode === "environment" ? "environment" : "unknown");
-
       video.srcObject = stream;
       video.muted = true;
       video.setAttribute("playsinline", "true");
-      // Do NOT CSS-mirror the video used for scanning — barcodes break when flipped only on screen.
       await video.play().catch(() => {});
       if (stop) return;
-
-      setMsg(
-        isFront
-          ? "Front camera on. Hold the ID so the BARCODE lines fill the yellow strip (not the photo). Keep steady."
-          : "Line ONLY the barcode inside the yellow strip. Cover the photo and other text.",
-      );
+      setMsg("Put ONLY the barcode lines inside the yellow strip.");
 
       const { BrowserMultiFormatReader } = await import("@zxing/browser");
       const reader = new BrowserMultiFormatReader();
+
+      // Regions: middle strip, lower third (ID barcodes often at bottom), upper-mid
+      const regions = [
+        { y: 0.38, h: 0.24 },
+        { y: 0.55, h: 0.28 },
+        { y: 0.25, h: 0.22 },
+      ];
 
       timer = window.setInterval(async () => {
         if (stop || busy.current || video.readyState < 2) return;
         busy.current = true;
         try {
-          const bands = cropBands(video);
-          for (const band of bands) {
-            if (await tryDecode(band, reader)) break;
+          for (const r of regions) {
+            for (const flip of [false, true]) {
+              const band = makeCrop(video, r.y, r.h, flip);
+              if (band && (await tryDecode(band, reader))) return;
+            }
           }
         } finally {
           busy.current = false;
         }
-      }, 280);
+      }, 300);
     }
 
     void start();
@@ -190,7 +196,12 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
     img.src = url;
     try {
       await img.decode();
-      const tryRegion = async (xR: number, yR: number, wR: number, hR: number) => {
+      const regions = [
+        [0.02, 0.55, 0.96, 0.4],
+        [0.02, 0.35, 0.96, 0.35],
+        [0, 0, 1, 1],
+      ] as const;
+      for (const [xR, yR, wR, hR] of regions) {
         const canvas = document.createElement("canvas");
         const x = img.width * xR;
         const y = img.height * yR;
@@ -199,13 +210,18 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
         canvas.width = Math.max(1, Math.floor(w));
         canvas.height = Math.max(1, Math.floor(h));
         const ctx = canvas.getContext("2d");
-        if (!ctx) return false;
+        if (!ctx) continue;
         ctx.drawImage(img, x, y, w, h, 0, 0, canvas.width, canvas.height);
+        enhance(canvas);
         if (detectorRef.current) {
-          const hits = await detectorRef.current.detect(canvas);
-          if (hits[0]?.rawValue) {
-            emit(hits[0].rawValue);
-            return true;
+          try {
+            const hits = await detectorRef.current.detect(canvas);
+            if (hits[0]?.rawValue) {
+              emit(hits[0].rawValue);
+              return;
+            }
+          } catch {
+            /* */
           }
         }
         try {
@@ -213,24 +229,15 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
           const result = await new BrowserMultiFormatReader().decodeFromCanvas(canvas);
           if (result) {
             emit(result.getText());
-            return true;
+            return;
           }
         } catch {
           /* */
         }
-        return false;
-      };
-
-      // Bottom strip first (college ID barcodes are usually at the bottom), then full, then middle.
-      if (await tryRegion(0.02, 0.55, 0.96, 0.4)) return;
-      if (await tryRegion(0, 0, 1, 1)) return;
-      if (await tryRegion(0.05, 0.35, 0.9, 0.3)) return;
-
-      const { BrowserMultiFormatReader } = await import("@zxing/browser");
-      const result = await new BrowserMultiFormatReader().decodeFromImageElement(img);
-      emit(result.getText());
+      }
+      setMsg("Could not read barcode. Crop so only the black barcode lines are clear.");
     } catch {
-      setMsg("Could not read a barcode. Upload a clear photo of only the barcode lines.");
+      setMsg("Could not read that image.");
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -259,27 +266,23 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
           borderRadius: 12,
           boxShadow: "inset 0 0 0 2000px rgba(0,0,0,0.45)",
           clipPath:
-            "polygon(0 0, 100% 0, 100% 38%, 4% 38%, 4% 60%, 96% 60%, 96% 38%, 100% 38%, 100% 100%, 0 100%)",
+            "polygon(0 0, 100% 0, 100% 38%, 3% 38%, 3% 62%, 97% 62%, 97% 38%, 100% 38%, 100% 100%, 0 100%)",
         }}
       />
       <div
         style={{
           pointerEvents: "none",
           position: "absolute",
-          left: "4%",
-          right: "4%",
+          left: "3%",
+          right: "3%",
           top: "38%",
-          height: "22%",
+          height: "24%",
           border: "3px solid #fbbf24",
           borderRadius: 8,
         }}
       />
       <p style={{ marginTop: 8, fontWeight: 700 }}>{msg}</p>
-      {facing === "user" && (
-        <p className="muted">
-          Laptop front camera: hold the card close, barcode horizontal in the yellow box. If it still fails, use Upload.
-        </p>
-      )}
+      {hint && <p className="muted">{hint}</p>}
       <label className="btn secondary" style={{ cursor: "pointer", marginTop: 8 }}>
         Upload barcode photo
         <input
