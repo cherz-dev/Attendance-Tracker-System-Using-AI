@@ -48,7 +48,6 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
     const d = img.data;
     for (let i = 0; i < d.length; i += 4) {
       const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      // boost contrast for thin barcode lines on laptop cams
       const v = g < 140 ? Math.max(0, g * 0.55) : Math.min(255, g * 1.35);
       d[i] = d[i + 1] = d[i + 2] = v;
     }
@@ -81,10 +80,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
     return enhance(canvas);
   }
 
-  async function tryDecode(
-    canvas: HTMLCanvasElement,
-    reader: { decodeFromCanvas: (c: HTMLCanvasElement) => Promise<{ getText: () => string } | null> },
-  ) {
+  async function tryDecode(canvas: HTMLCanvasElement, reader: { decodeFromCanvas: (c: HTMLCanvasElement) => Promise<unknown> }) {
     if (detectorRef.current) {
       try {
         const hits = await detectorRef.current.detect(canvas);
@@ -97,9 +93,10 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
       }
     }
     try {
-      const result = await reader.decodeFromCanvas(canvas);
-      if (result) {
-        emit(result.getText());
+      const result = (await reader.decodeFromCanvas(canvas)) as { getText?: () => string } | null;
+      const text = result?.getText?.();
+      if (text) {
+        emit(text);
         return true;
       }
     } catch {
@@ -158,7 +155,6 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
       const { BrowserMultiFormatReader } = await import("@zxing/browser");
       const reader = new BrowserMultiFormatReader();
 
-      // Regions: middle strip, lower third (ID barcodes often at bottom), upper-mid
       const regions = [
         { y: 0.38, h: 0.24 },
         { y: 0.55, h: 0.28 },
