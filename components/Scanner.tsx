@@ -5,6 +5,12 @@ import { cleanBarcodeDisplay } from "@/lib/barcode";
 
 type Hit = { rawValue: string };
 type Detector = { detect: (source: CanvasImageSource) => Promise<Hit[]> };
+type DetectorCtor = {
+  new (o?: { formats?: string[] }): Detector;
+  getSupportedFormats?: () => Promise<string[]>;
+};
+type ZReader = { decodeFromCanvas: (c: HTMLCanvasElement) => { getText?: () => string } | null };
+type Region = { x: number; y: number; w: number; h: number };
 
 const FORMATS = [
   "code_128",
@@ -19,19 +25,113 @@ const FORMATS = [
   "qr_code",
 ];
 
+// Same strip is drawn on screen AND cropped for decoding, so they always match.
+const STRIP = { top: 0.32, height: 0.36 };
+const FULL: Region = { x: 0, y: 0, w: 1, h: 1 };
+const BAND: Region = { x: 0.03, y: STRIP.top, w: 0.94, h: STRIP.height };
+
+/** Stretch contrast using the 2nd–98th percentile (adapts to any webcam / lighting). */
+function stretchContrast(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement) {
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = img.data;
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < d.length; i += 4) {
+    const g = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) | 0;
+    d[i] = g;
+    hist[g]++;
+  }
+  const total = canvas.width * canvas.height;
+  let lo = 0;
+  let acc = 0;
+  while (lo < 255 && acc + hist[lo] < total * 0.02) acc += hist[lo++];
+  let hi = 255;
+  acc = 0;
+  while (hi > 0 && acc + hist[hi] < total * 0.02) acc += hist[hi--];
+  if (hi - lo < 20) hi = Math.min(255, lo + 20);
+  const k = 255 / (hi - lo);
+  for (let i = 0; i < d.length; i += 4) {
+    const v = Math.max(0, Math.min(255, (d[i] - lo) * k));
+    d[i] = d[i + 1] = d[i + 2] = v;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function drawRegion(
+  source: CanvasImageSource,
+  sw: number,
+  sh: number,
+  r: Region,
+  flip: boolean,
+  normalize: boolean,
+) {
+  const w = sw * r.w;
+  const h = sh * r.h;
+  if (w < 8 || h < 8) return null;
+  // Smooth scaling to ~1600px wide: upscale small webcam frames, downscale huge photos.
+  const scale = Math.min(2, 1600 / w);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  if (flip) {
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(source, sw * r.x, sh * r.y, w, h, 0, 0, canvas.width, canvas.height);
+  if (normalize) stretchContrast(ctx, canvas);
+  return canvas;
+}
+
+function cameraErrorMessage(e: unknown) {
+  const name = (e as { name?: string })?.name || "";
+  if (!window.isSecureContext) return "Camera needs HTTPS (or localhost). Use the Upload barcode photo button.";
+  if (name === "NotAllowedError" || name === "SecurityError")
+    return "Camera permission blocked. Click the lock icon in the address bar → allow Camera → reload.";
+  if (name === "NotFoundError" || name === "OverconstrainedError")
+    return "No camera found on this device. Use Upload barcode photo or type the roll.";
+  if (name === "NotReadableError" || name === "AbortError")
+    return "Camera is busy (Zoom / Meet / another tab is using it). Close it and reload.";
+  return "Could not start the camera. Use Upload barcode photo or type the roll.";
+}
+
+async function openCamera(): Promise<MediaStream> {
+  if (!navigator.mediaDevices?.getUserMedia) throw new DOMException("no mediaDevices", "SecurityError");
+  const tries: MediaStreamConstraints[] = [
+    { audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
+    { audio: false, video: { width: { ideal: 1280 }, height: { ideal: 720 } } },
+    { audio: false, video: true },
+  ];
+  let lastErr: unknown;
+  for (const c of tries) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(c);
+    } catch (e) {
+      lastErr = e;
+      const n = (e as { name?: string })?.name;
+      if (n === "NotAllowedError" || n === "SecurityError" || n === "NotReadableError") break;
+    }
+  }
+  throw lastErr;
+}
+
 export function Scanner({ onCode }: { onCode: (code: string) => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const cb = useRef(onCode);
   cb.current = onCode;
   const [msg, setMsg] = useState("Starting camera…");
   const [hint, setHint] = useState("");
-  // Front cams often show selfie-mirror; we un-mirror the preview for ID scanning.
-  const [unmirrorPreview, setUnmirrorPreview] = useState(true);
+  const [info, setInfo] = useState("");
+  // A webcam stream is NOT mirrored by the browser, so default = normal view.
+  const [mirror, setMirror] = useState(false);
+  const [ratio, setRatio] = useState("16 / 9");
   const last = useRef("");
   const lastAt = useRef(0);
   const detectorRef = useRef<Detector | null>(null);
+  const readerRef = useRef<ZReader | null>(null);
   const busy = useRef(false);
-  const readerRef = useRef<{ decodeFromCanvas: (c: HTMLCanvasElement) => unknown } | null>(null);
 
   function emit(text: string) {
     const cleaned = cleanBarcodeDisplay(text);
@@ -44,73 +144,83 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
     cb.current(cleaned);
   }
 
-  function enhance(canvas: HTMLCanvasElement) {
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return canvas;
-    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const d = img.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      const v = g < 140 ? Math.max(0, g * 0.55) : Math.min(255, g * 1.35);
-      d[i] = d[i + 1] = d[i + 2] = v;
-    }
-    ctx.putImageData(img, 0, 0);
-    return canvas;
-  }
-
-  function makeCrop(
-    video: HTMLVideoElement,
-    yRatio: number,
-    hRatio: number,
-    flip: boolean,
-  ) {
-    const x = video.videoWidth * 0.03;
-    const y = video.videoHeight * yRatio;
-    const w = video.videoWidth * 0.94;
-    const h = video.videoHeight * hRatio;
-    if (w < 8 || h < 8) return null;
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.floor(w * 2.5));
-    canvas.height = Math.max(1, Math.floor(h * 2.5));
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    ctx.imageSmoothingEnabled = false;
-    if (flip) {
-      ctx.translate(canvas.width, 0);
-      ctx.scale(-1, 1);
-    }
-    ctx.drawImage(video, x, y, w, h, 0, 0, canvas.width, canvas.height);
-    return enhance(canvas);
-  }
-
-  async function tryDecode(canvas: HTMLCanvasElement) {
-    if (detectorRef.current) {
-      try {
-        const hits = await detectorRef.current.detect(canvas);
-        if (hits[0]?.rawValue) {
-          emit(hits[0].rawValue);
-          return true;
-        }
-      } catch {
-        /* */
-      }
-    }
-    const reader = readerRef.current;
-    if (!reader) return false;
+  async function makeDetector(): Promise<Detector | null> {
+    const Ctor = (window as unknown as { BarcodeDetector?: DetectorCtor }).BarcodeDetector;
+    if (!Ctor) return null;
     try {
-      const raw = reader.decodeFromCanvas(canvas);
-      const result = (raw && typeof (raw as Promise<unknown>).then === "function"
-        ? await (raw as Promise<unknown>)
-        : raw) as { getText?: () => string } | null;
-      const text = result?.getText?.();
-      if (text) {
-        emit(text);
-        return true;
+      let formats: string[] | undefined;
+      if (Ctor.getSupportedFormats) {
+        const sup = await Ctor.getSupportedFormats();
+        formats = FORMATS.filter((f) => sup.includes(f));
+        if (formats.length === 0) return null;
       }
+      // Passing an unsupported format throws on some browsers (e.g. Chrome on Mac).
+      return new Ctor(formats ? { formats } : undefined);
     } catch {
-      /* */
+      return null;
     }
-    return false;
+  }
+
+  async function ensureReader(): Promise<ZReader> {
+    if (readerRef.current) return readerRef.current;
+    const [{ BrowserMultiFormatReader }, { BarcodeFormat, DecodeHintType }] = await Promise.all([
+      import("@zxing/browser"),
+      import("@zxing/library"),
+    ]);
+    const hints = new Map();
+    hints.set(DecodeHintType.POSSIBLE_FORMATS, [
+      BarcodeFormat.CODE_128,
+      BarcodeFormat.CODE_39,
+      BarcodeFormat.CODE_93,
+      BarcodeFormat.CODABAR,
+      BarcodeFormat.EAN_13,
+      BarcodeFormat.EAN_8,
+      BarcodeFormat.ITF,
+      BarcodeFormat.UPC_A,
+      BarcodeFormat.UPC_E,
+      BarcodeFormat.QR_CODE,
+    ]);
+    hints.set(DecodeHintType.TRY_HARDER, true);
+    readerRef.current = new BrowserMultiFormatReader(hints) as unknown as ZReader;
+    return readerRef.current;
+  }
+
+  async function decodeCanvas(canvas: HTMLCanvasElement): Promise<string | null> {
+    const det = detectorRef.current;
+    if (det) {
+      try {
+        const hits = await det.detect(canvas);
+        if (hits[0]?.rawValue) return hits[0].rawValue;
+      } catch {
+        /* fall through to ZXing */
+      }
+    }
+    try {
+      const reader = await ensureReader();
+      const text = reader.decodeFromCanvas(canvas)?.getText?.();
+      if (text) return text;
+    } catch {
+      /* NotFoundException = no barcode in this crop, totally normal */
+    }
+    return null;
+  }
+
+  /** Try several crops / contrast variants of one frame until one decodes. */
+  async function decodeSource(source: CanvasImageSource, sw: number, sh: number) {
+    const attempts: [Region, boolean, boolean][] = [
+      [FULL, false, false],
+      [BAND, false, true],
+      [FULL, false, true],
+      [BAND, true, true], // mirrored feeds (some virtual / external cams)
+      [FULL, true, false],
+    ];
+    for (const [region, flip, normalize] of attempts) {
+      const c = drawRegion(source, sw, sh, region, flip, normalize);
+      if (!c) continue;
+      const text = await decodeCanvas(c);
+      if (text) return text;
+    }
+    return null;
   }
 
   useEffect(() => {
@@ -122,51 +232,23 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
       const video = videoRef.current;
       if (!video) return;
 
-      const DetectorCtor = (
-        window as unknown as { BarcodeDetector?: new (o?: { formats?: string[] }) => Detector }
-      ).BarcodeDetector;
-      if (DetectorCtor) detectorRef.current = new DetectorCtor({ formats: FORMATS });
-
-      let usedFront = false;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: {
-            facingMode: { ideal: "environment" },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-          },
-        });
-      } catch {
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: false,
-            video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
-          });
-          usedFront = true;
-        } catch {
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
-            usedFront = true;
-          } catch {
-            setMsg("Camera blocked. Use Upload barcode photo.");
-            return;
-          }
-        }
+        stream = await openCamera();
+      } catch (e) {
+        if (!stop) setMsg(cameraErrorMessage(e));
+        return;
+      }
+      if (stop) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
       }
 
       const track = stream.getVideoTracks()[0];
-      const settings = track?.getSettings?.() || {};
-      const label = track?.label || "";
-      const isFront =
-        usedFront ||
-        settings.facingMode === "user" ||
-        /front|facetime|integrated|webcam/i.test(label);
-
-      // Default: no selfie-mirror. Preview looks like a normal camera (readable card text).
-      setUnmirrorPreview(isFront);
-      if (isFront) {
-        setHint("Normal view (not mirror). Hold the barcode in the yellow strip.");
+      // Ask for continuous autofocus where the camera supports it (most laptop cams ignore this).
+      try {
+        await track?.applyConstraints({ advanced: [{ focusMode: "continuous" }] } as unknown as MediaTrackConstraints);
+      } catch {
+        /* not supported */
       }
 
       video.srcObject = stream;
@@ -174,33 +256,45 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
       video.setAttribute("playsinline", "true");
       await video.play().catch(() => {});
       if (stop) return;
+
+      if (video.videoWidth && video.videoHeight) setRatio(`${video.videoWidth} / ${video.videoHeight}`);
+
+      detectorRef.current = await makeDetector();
+      if (stop) return;
+      await ensureReader();
+      if (stop) return;
+
+      setInfo(
+        `${track?.label || "Camera"} · ${video.videoWidth}×${video.videoHeight} · ${
+          detectorRef.current ? "native detector + ZXing" : "ZXing"
+        }`,
+      );
+      setHint("Hold the card 20–30 cm away, barcode flat & horizontal inside the yellow strip. Avoid glare on the laminate.");
       setMsg("Put ONLY the barcode lines inside the yellow strip.");
 
-      const { BrowserMultiFormatReader } = await import("@zxing/browser");
-      readerRef.current = new BrowserMultiFormatReader() as {
-        decodeFromCanvas: (c: HTMLCanvasElement) => unknown;
-      };
-
-      const regions = [
-        { y: 0.38, h: 0.24 },
-        { y: 0.55, h: 0.28 },
-        { y: 0.25, h: 0.22 },
-      ];
-
       timer = window.setInterval(async () => {
-        if (stop || busy.current || video.readyState < 2) return;
+        if (stop || busy.current || video.readyState < 2 || !video.videoWidth) return;
         busy.current = true;
         try {
-          for (const r of regions) {
-            for (const flip of [false, true]) {
-              const band = makeCrop(video, r.y, r.h, flip);
-              if (band && (await tryDecode(band))) return;
+          // Fast path: let the browser's native detector read the live video directly.
+          const det = detectorRef.current;
+          if (det) {
+            try {
+              const hits = await det.detect(video);
+              if (hits[0]?.rawValue) {
+                emit(hits[0].rawValue);
+                return;
+              }
+            } catch {
+              /* ignore */
             }
           }
+          const text = await decodeSource(video, video.videoWidth, video.videoHeight);
+          if (text && !stop) emit(text);
         } finally {
           busy.current = false;
         }
-      }, 300);
+      }, 250);
     }
 
     void start();
@@ -209,6 +303,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
       window.clearInterval(timer);
       stream?.getTracks().forEach((t) => t.stop());
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function onFile(file: File | undefined) {
@@ -218,48 +313,23 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
     img.src = url;
     try {
       await img.decode();
-      const regions = [
-        [0.02, 0.55, 0.96, 0.4],
-        [0.02, 0.35, 0.96, 0.35],
-        [0, 0, 1, 1],
-      ] as const;
-      for (const [xR, yR, wR, hR] of regions) {
-        const canvas = document.createElement("canvas");
-        const x = img.width * xR;
-        const y = img.height * yR;
-        const w = img.width * wR;
-        const h = img.height * hR;
-        canvas.width = Math.max(1, Math.floor(w));
-        canvas.height = Math.max(1, Math.floor(h));
-        const ctx = canvas.getContext("2d");
-        if (!ctx) continue;
-        ctx.drawImage(img, x, y, w, h, 0, 0, canvas.width, canvas.height);
-        enhance(canvas);
-        if (detectorRef.current) {
-          try {
-            const hits = await detectorRef.current.detect(canvas);
-            if (hits[0]?.rawValue) {
-              emit(hits[0].rawValue);
-              return;
-            }
-          } catch {
-            /* */
-          }
-        }
-        try {
-          const { BrowserMultiFormatReader } = await import("@zxing/browser");
-          const reader = new BrowserMultiFormatReader();
-          const raw = reader.decodeFromCanvas(canvas) as unknown;
-          const result = (raw && typeof (raw as Promise<unknown>).then === "function"
-            ? await (raw as Promise<unknown>)
-            : raw) as { getText?: () => string } | null;
-          const text = result?.getText?.();
+      if (!detectorRef.current) detectorRef.current = await makeDetector();
+      const sw = img.naturalWidth;
+      const sh = img.naturalHeight;
+      const regions: Region[] = [
+        FULL,
+        { x: 0.02, y: 0.55, w: 0.96, h: 0.4 },
+        { x: 0.02, y: 0.35, w: 0.96, h: 0.35 },
+      ];
+      for (const region of regions) {
+        for (const normalize of [false, true]) {
+          const c = drawRegion(img, sw, sh, region, false, normalize);
+          if (!c) continue;
+          const text = await decodeCanvas(c);
           if (text) {
             emit(text);
             return;
           }
-        } catch {
-          /* */
         }
       }
       setMsg("Could not read barcode. Crop so only the black barcode lines are clear.");
@@ -271,54 +341,53 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
   }
 
   return (
-    <div style={{ position: "relative" }}>
-      <video
-        ref={videoRef}
-        muted
-        playsInline
-        autoPlay
-        style={{
-          width: "100%",
-          minHeight: 280,
-          borderRadius: 12,
-          background: "#111",
-          objectFit: "cover",
-          // Un-mirror front-camera selfie view so the card looks normal / readable
-          transform: unmirrorPreview ? "scaleX(-1)" : "none",
-        }}
-      />
-      <div
-        style={{
-          pointerEvents: "none",
-          position: "absolute",
-          inset: 0,
-          borderRadius: 12,
-          boxShadow: "inset 0 0 0 2000px rgba(0,0,0,0.45)",
-          clipPath:
-            "polygon(0 0, 100% 0, 100% 38%, 3% 38%, 3% 62%, 97% 62%, 97% 38%, 100% 38%, 100% 100%, 0 100%)",
-        }}
-      />
-      <div
-        style={{
-          pointerEvents: "none",
-          position: "absolute",
-          left: "3%",
-          right: "3%",
-          top: "38%",
-          height: "24%",
-          border: "3px solid #fbbf24",
-          borderRadius: 8,
-        }}
-      />
+    <div>
+      {/* Overlay is positioned against the video box only, so the strip lines up with what is decoded. */}
+      <div style={{ position: "relative", width: "100%", aspectRatio: ratio, borderRadius: 12, overflow: "hidden", background: "#111" }}>
+        <video
+          ref={videoRef}
+          muted
+          playsInline
+          autoPlay
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "contain",
+            transform: mirror ? "scaleX(-1)" : "none",
+          }}
+        />
+        <div
+          style={{
+            pointerEvents: "none",
+            position: "absolute",
+            inset: 0,
+            boxShadow: "inset 0 0 0 2000px rgba(0,0,0,0.45)",
+            clipPath: `polygon(0 0, 100% 0, 100% ${STRIP.top * 100}%, 3% ${STRIP.top * 100}%, 3% ${(STRIP.top + STRIP.height) * 100}%, 97% ${(STRIP.top + STRIP.height) * 100}%, 97% ${STRIP.top * 100}%, 100% ${STRIP.top * 100}%, 100% 100%, 0 100%)`,
+          }}
+        />
+        <div
+          style={{
+            pointerEvents: "none",
+            position: "absolute",
+            left: "3%",
+            right: "3%",
+            top: `${STRIP.top * 100}%`,
+            height: `${STRIP.height * 100}%`,
+            border: "3px solid #fbbf24",
+            borderRadius: 8,
+          }}
+        />
+      </div>
       <p style={{ marginTop: 8, fontWeight: 700 }}>{msg}</p>
       {hint && <p className="muted">{hint}</p>}
+      {info && (
+        <p className="muted" style={{ fontSize: "0.75rem" }}>
+          {info}
+        </p>
+      )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-        <button
-          type="button"
-          className="btn secondary"
-          onClick={() => setUnmirrorPreview((v) => !v)}
-        >
-          {unmirrorPreview ? "Preview: Normal" : "Preview: Mirror"}
+        <button type="button" className="btn secondary" onClick={() => setMirror((v) => !v)}>
+          {mirror ? "Preview: Mirror" : "Preview: Normal"}
         </button>
         <label className="btn secondary" style={{ cursor: "pointer" }}>
           Upload barcode photo
