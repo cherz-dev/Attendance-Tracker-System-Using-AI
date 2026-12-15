@@ -25,6 +25,8 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
   cb.current = onCode;
   const [msg, setMsg] = useState("Starting camera…");
   const [hint, setHint] = useState("");
+  // Front cams often show selfie-mirror; we un-mirror the preview for ID scanning.
+  const [unmirrorPreview, setUnmirrorPreview] = useState(true);
   const last = useRef("");
   const lastAt = useRef(0);
   const detectorRef = useRef<Detector | null>(null);
@@ -125,6 +127,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
       ).BarcodeDetector;
       if (DetectorCtor) detectorRef.current = new DetectorCtor({ formats: FORMATS });
 
+      let usedFront = false;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
@@ -140,15 +143,30 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
             audio: false,
             video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
           });
-          setHint("Front camera: hold card close, barcode in yellow box. Or use Upload.");
+          usedFront = true;
         } catch {
           try {
             stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+            usedFront = true;
           } catch {
             setMsg("Camera blocked. Use Upload barcode photo.");
             return;
           }
         }
+      }
+
+      const track = stream.getVideoTracks()[0];
+      const settings = track?.getSettings?.() || {};
+      const label = track?.label || "";
+      const isFront =
+        usedFront ||
+        settings.facingMode === "user" ||
+        /front|facetime|integrated|webcam/i.test(label);
+
+      // Default: no selfie-mirror. Preview looks like a normal camera (readable card text).
+      setUnmirrorPreview(isFront);
+      if (isFront) {
+        setHint("Normal view (not mirror). Hold the barcode in the yellow strip.");
       }
 
       video.srcObject = stream;
@@ -265,6 +283,8 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
           borderRadius: 12,
           background: "#111",
           objectFit: "cover",
+          // Un-mirror front-camera selfie view so the card looks normal / readable
+          transform: unmirrorPreview ? "scaleX(-1)" : "none",
         }}
       />
       <div
@@ -292,16 +312,25 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
       />
       <p style={{ marginTop: 8, fontWeight: 700 }}>{msg}</p>
       {hint && <p className="muted">{hint}</p>}
-      <label className="btn secondary" style={{ cursor: "pointer", marginTop: 8 }}>
-        Upload barcode photo
-        <input
-          type="file"
-          accept="image/*"
-          capture="environment"
-          hidden
-          onChange={(e) => void onFile(e.target.files?.[0])}
-        />
-      </label>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+        <button
+          type="button"
+          className="btn secondary"
+          onClick={() => setUnmirrorPreview((v) => !v)}
+        >
+          {unmirrorPreview ? "Preview: Normal" : "Preview: Mirror"}
+        </button>
+        <label className="btn secondary" style={{ cursor: "pointer" }}>
+          Upload barcode photo
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            onChange={(e) => void onFile(e.target.files?.[0])}
+          />
+        </label>
+      </div>
     </div>
   );
 }
