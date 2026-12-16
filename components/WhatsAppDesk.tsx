@@ -1,0 +1,9 @@
+"use client";
+import {useEffect,useState} from "react";
+export function WhatsAppDesk(){
+ const [state,setState]=useState<{status?:string;qr?:string;account?:string;error?:string}>({});
+ const [phone,setPhone]=useState(""),[message,setMessage]=useState("Attendance system test message"),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
+ useEffect(()=>{let active=true;let timer:ReturnType<typeof setTimeout>;async function poll(){try{const r=await fetch("/api/admin/whatsapp",{cache:"no-store"});const data=await r.json();if(active)setState(data);}catch{if(active)setState({error:"Connection unavailable"});}finally{if(active)timer=setTimeout(poll,5000);}}void poll();return()=>{active=false;clearTimeout(timer);};},[]);
+ async function send(){setBusy(true);try{const r=await fetch("/api/admin/whatsapp",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({phone,message})});const data=await r.json();setNotice(r.ok?"Message submitted successfully":data.error||"Send failed");}catch{setNotice("Send failed");}finally{setBusy(false);}}
+ return <section style={{padding:16,border:"1px solid #8885",borderRadius:12,marginBottom:16}}><h2>WhatsApp connection</h2><p role="status">{state.error||state.status||"Connecting…"}</p>{state.account&&<p>Connected: {state.account}</p>}{state.qr&&<><img src={state.qr} alt="WhatsApp linking QR" width={240} height={240}/><p>WhatsApp → Linked devices → Link a device</p></>}<p>Send a test only to a consenting recipient.</p><input aria-label="Phone number" placeholder="919876543210" value={phone} onChange={e=>setPhone(e.target.value)}/><textarea aria-label="Test message" value={message} onChange={e=>setMessage(e.target.value)}/><button type="button" className="btn" disabled={busy||state.status!=="ready"||!phone} onClick={()=>void send()}>Send test message</button><p role="status">{notice}</p></section>;
+}
