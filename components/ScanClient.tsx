@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { Scanner } from "./Scanner";
 import { cleanBarcodeDisplay } from "@/lib/barcode";
 
+function beep(ok:boolean){try{const ctx=new AudioContext();const o=ctx.createOscillator();const g=ctx.createGain();o.frequency.value=ok?880:220;g.gain.value=0.08;o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+0.15);o.onended=()=>{void ctx.close();};}catch{}}
 function deviceId() {
   const key = "hallmark-device";
   let id = localStorage.getItem(key);
@@ -38,6 +39,8 @@ export function ScanClient() {
         body: JSON.stringify({ raw: value, deviceId: deviceId() }),
       });
       const data = await res.json();
+      beep(res.ok && data.ok===true);
+      if(data.ok===true)localStorage.setItem("hallmark-last-scan",String(Date.now()));
       if (!res.ok && !data.error) {
         setFlash("Server error. Check login and database.");
       } else if (data.error) {
@@ -56,6 +59,7 @@ export function ScanClient() {
         );
       }
     } catch {
+      beep(false);
       setFlash("Server did not answer. Check internet / login.");
     } finally {
       busyRef.current = false;
