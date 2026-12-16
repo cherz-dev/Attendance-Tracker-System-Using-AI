@@ -14,7 +14,10 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
   const [manual,setManual] = useState(false);
   
   const [version,setVersion] = useState(0);
-  const [method,setMethod]=useState<"ocr"|"native"|"barcode">("barcode");
+  const [method,setMethod]=useState<"ocr"|"native"|"barcode">("ocr");
+  const [desktop,setDesktop]=useState(false);
+  const [cameraInfo,setCameraInfo]=useState("");
+  useEffect(()=>{setDesktop(!/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent));},[]);
   const [elapsed,setElapsed]=useState("");
   const [ratio,setRatio] = useState("4 / 3");
   const [mode,setMode]=useState<"capture"|"auto">("capture");
@@ -25,6 +28,8 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
   useEffect(()=>{
     let stopped=false, stream:MediaStream|undefined, worker:Worker|undefined, timer=0, busy=false;
     let frame=0, misses=0, zoomLevel=1, started=performance.now();
+    const laptop=!/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+    let candidate="", confirmations=0;
     type Detector = {detect:(source:HTMLCanvasElement)=>Promise<Array<{rawValue?:string;rawText?:string}>>};
     const native=globalThis as unknown as {TextDetector?:new()=>Detector;BarcodeDetector?:new(options:{formats:string[]})=>Detector};
     let detector:Detector|undefined;
@@ -35,14 +40,14 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
     async function start(){
       try {
         setStatus("Starting camera…");
-        stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:2560},height:{ideal:1440}}});
+        stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:laptop?1920:2560},height:{ideal:laptop?1080:1440}}});
         if(stopped){stream.getTracks().forEach(t=>t.stop());return;}
         const v=video.current;
         if(!v)return;
         v.srcObject=stream;
         await v.play();
         if(stopped)return;
-        if(v.videoWidth&&v.videoHeight)setRatio(v.videoWidth+" / "+v.videoHeight);
+        if(v.videoWidth&&v.videoHeight){setRatio(v.videoWidth+" / "+v.videoHeight);setCameraInfo(v.videoWidth+" × "+v.videoHeight+" · "+(laptop?"Desktop webcam":"Mobile camera"));}
         if(method==="native"&&!native.TextDetector){setStatus("Method 2 unavailable on this browser. Choose Method 1 or 3.");return;}
         if(method==="barcode"&&!native.BarcodeDetector){setStatus("Method 3 unavailable on this browser. Choose Method 1.");return;}
         if(method==="native")detector=new (native.TextDetector!)();
@@ -75,21 +80,23 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               let edges=0,change=0;
               for(let i=4;i<pixels.length;i+=4){if(i%256!==0&&Math.abs(pixels[i]-pixels[i-4])>35)edges++;if(previous)change+=Math.abs(pixels[i]-previous[i]);}
               const stable=!!previous&&change/(64*24)<14;previous=pixels;
-              if(edges<5){setStatus("Show printed roll number");return;}
-              if(modeRef.current==="capture"&&!stable&&frame===0){frame++;return;}
+              if(!laptop&&edges<5){setStatus("Show printed roll number");return;}
+              if(!laptop&&modeRef.current==="capture"&&!stable&&frame===0){frame++;return;}
               const c=document.createElement("canvas");
-              const regions=[[0,.45,.80,.55],[0,0,1,1],[.15,.20,.70,.65],[0,.25,1,.75],[0,.15,.65,.60],[.35,.35,.65,.65]];
+              const regions=laptop?[[0,0,1,1],[.15,.25,.70,.50],[0,.45,.80,.55],[.25,.35,.50,.35],[0,.25,1,.75],[.35,.35,.65,.65]]:[[0,.45,.80,.55],[0,0,1,1],[.15,.20,.70,.65],[0,.25,1,.75],[0,.15,.65,.60],[.35,.35,.65,.65]];
               const [rx,ry,rw,rh]=method==="barcode"?[0,0,1,1]:regions[frame%regions.length];frame++;
               const w=Math.round(v.videoWidth*rw),h=Math.round(v.videoHeight*rh);
-              const scale=Math.min(3,Math.max(1, (rw===1?1800:1400)/w));
+              const scale=Math.min(laptop?4:3,Math.max(1, (rw===1?1800:1400)/w));
               c.width=Math.round(w*scale);c.height=Math.round(h*scale);
               const ctx=c.getContext("2d");
               if(!ctx)throw new Error("Canvas unavailable");
               ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);
-              ctx.filter="grayscale(1) contrast(1.35)";
+              ctx.filter=laptop&&method==="ocr"?"grayscale(1) contrast(1.6) brightness(1.08)":"grayscale(1) contrast(1.35)";
+              ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
               ctx.drawImage(v,Math.round(v.videoWidth*rx),Math.round(v.videoHeight*ry),w,h,0,0,c.width,c.height);
               
               
+              if(laptop&&method==="ocr"){const im=ctx.getImageData(0,0,c.width,c.height);const src=new Uint8ClampedArray(im.data);const stride=c.width*4;for(let y=1;y<c.height-1;y++)for(let x=1;x<c.width-1;x++){const i=y*stride+x*4;const p=Math.max(0,Math.min(255,3*src[i]-.5*(src[i-4]+src[i+4]+src[i-stride]+src[i+stride])));im.data[i]=im.data[i+1]=im.data[i+2]=p;}ctx.putImageData(im,0,0);}
               setPhase("Reading captured strip…");
               
               const extract=(value:string)=>{
@@ -125,6 +132,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               if(match){
                 const roll=match;
                 misses=0;
+                if(laptop&&method==="ocr"){if(candidate===roll)confirmations++;else{candidate=roll;confirmations=1;}if(confirmations<2){setStatus("Confirming "+roll+" · hold card steady");return;}}
                 {
                   setGreen(true);setStatus(roll);
                   if(last.current!==roll){
@@ -135,11 +143,11 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
                     if(!stopped){setGreen(false);setZoom(1);await changeZoom(1);frame=0;setStatus("Ready for next student");}
                   }else{setGreen(false);setStatus("Remove ID card for next scan");}
                 }
-              }else{setGreen(false);misses++;if(misses%2===0){await changeZoom(misses%6===0?1:misses%6===2?1.5:2);}
+              }else{setGreen(false);misses++;if(misses>=4){candidate="";confirmations=0;last.current="";}if(misses%2===0){await changeZoom(misses%6===0?1:misses%6===2?1.5:2);}
                 setStatus("Searching printed roll · adaptive focus");}
             }
           }catch(e){if(!stopped){setStatus("Text recognition failed. Restart camera.");setPhase(e instanceof Error?e.message:"OCR error");}}
-          finally{busy=false;if(!stopped){setManual(false);timer=window.setTimeout(()=>void scan(),60);}}
+          finally{busy=false;if(!stopped){setManual(false);timer=window.setTimeout(()=>void scan(),laptop?180:60);}}
           
         }
         
@@ -153,7 +161,8 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
   },[version,method]);
   function changeMode(next:"capture"|"auto"){modeRef.current=next;setMode(next);setZoom(1);setStatus("Ready for next student");startAuto.current();}
   return <div>
-    <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:12}}>{(["ocr","native","barcode"] as const).map((m,i)=><button key={m} type="button" className={method===m?"btn":"btn secondary"} onClick={()=>{setElapsed("");setMethod(m);}}>Method {i+1}: {m==="ocr"?"Tesseract":m==="native"?"Native Text":"Native Barcode (default)"}</button>)}</div>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:12}}>{(["ocr","native","barcode"] as const).map((m,i)=><button key={m} type="button" className={method===m?"btn":"btn secondary"} onClick={()=>{setElapsed("");setMethod(m);}}>Method {i+1}: {m==="ocr"?"Tesseract":m==="native"?"Native Text":"Native Barcode"}</button>)}</div>
+    {cameraInfo&&<p className="muted">{cameraInfo}{desktop?" · OCR optimized":""}</p>}
     {elapsed&&<p className="muted">{elapsed}</p>}
     <div style={{display:"flex",gap:8,marginBottom:12}}>
       <button type="button" className={mode==="capture"?"btn":"btn secondary"} onClick={()=>changeMode("capture")}>Auto Capture</button>
