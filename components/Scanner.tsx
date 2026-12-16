@@ -22,14 +22,15 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
   const startAuto=useRef<()=>void>(()=>{});
   useEffect(()=>{
     let stopped=false, stream:MediaStream|undefined, worker:Worker|undefined, timer=0, busy=false;
-    let previous:Uint8ClampedArray|undefined, frame=0;
+    let frame=0, misses=0, zoomLevel=1;
+    let previous:Uint8ClampedArray|undefined;
     
     
     setReady(false); setGreen(false); 
     async function start(){
       try {
         setStatus("Starting camera…");
-        stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}}});
+        stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:2560},height:{ideal:1440}}});
         if(stopped){stream.getTracks().forEach(t=>t.stop());return;}
         const v=video.current;
         if(!v)return;
@@ -44,8 +45,11 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
         await worker.setParameters({tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789* ",tessedit_pageseg_mode:PSM.SPARSE_TEXT});
         if(stopped)return;
         const track=stream.getVideoTracks()[0];
-        const caps=track.getCapabilities?.() as (MediaTrackCapabilities & {focusMode?:string[]})|undefined;
+        const caps=track.getCapabilities?.() as (MediaTrackCapabilities & {focusMode?:string[];zoom?:{min:number;max:number;step:number}})|undefined;
         if(caps?.focusMode?.includes("continuous"))try{await track.applyConstraints({advanced:[{focusMode:"continuous"} as MediaTrackConstraintSet]});}catch{}
+        const changeZoom=async(next:number)=>{
+          if(caps?.zoom){const target=Math.max(caps.zoom.min,Math.min(caps.zoom.max,next));if(Math.abs(target-zoomLevel)>.1){try{await track.applyConstraints({advanced:[{zoom:target} as MediaTrackConstraintSet]});zoomLevel=target;}catch{}}}
+        };
         setReady(true);setStatus("Ready for next student");
         async function scan(){
           if(stopped||!worker||!v||busy)return;
@@ -60,14 +64,13 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               let edges=0,change=0;
               for(let i=4;i<pixels.length;i+=4){if(i%256!==0&&Math.abs(pixels[i]-pixels[i-4])>35)edges++;if(previous)change+=Math.abs(pixels[i]-previous[i]);}
               const stable=!!previous&&change/(64*24)<14;previous=pixels;
-              if(edges<5){setZoom(1);setStatus("Show printed roll number");return;}
-              if(modeRef.current==="capture"&&!stable){setStatus("Hold ID steady for automatic capture");return;}
+              if(edges<5){setStatus("Show printed roll number");return;}
+              if(modeRef.current==="capture"&&!stable&&frame===0){frame++;return;}
               const c=document.createElement("canvas");
-              const regions=[[0,.45,.80,.55],[0,0,1,1],[0,.25,1,.75]];
+              const regions=[[0,.45,.80,.55],[0,0,1,1],[.15,.20,.70,.65],[0,.25,1,.75]];
               const [rx,ry,rw,rh]=regions[frame++%regions.length];
-              setZoom(1);
               const w=Math.round(v.videoWidth*rw),h=Math.round(v.videoHeight*rh);
-              const scale=Math.min(3,1500/w);
+              const scale=Math.min(3,Math.max(1, (rw===1?1800:1400)/w));
               c.width=Math.round(w*scale);c.height=Math.round(h*scale);
               const ctx=c.getContext("2d");
               if(!ctx)throw new Error("Canvas unavailable");
@@ -78,8 +81,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               
               setPhase("Reading captured strip…");
               
-              let result=await worker.recognize(c);
-              if(stopped)return;
+              const result=await worker.recognize(c);
               if(stopped)return;
               const raw=result.data.text.toUpperCase().split(/\r?\n/).map(line=>line.replace(/\s/g,"")).join("\n");
               // Allow common OCR confusions only in the known class prefix.
@@ -90,23 +92,24 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               setPhase("Recognition completed");
               if(match){
                 const roll=match;
-                setZoom(1.35);
+                misses=0;
                 {
                   setGreen(true);setStatus(roll);
                   if(last.current!==roll){
                     last.current=roll;
                     await callback.current(roll);
-                    if(!stopped){setGreen(false);setZoom(1);setStatus("Ready for next student");}
+                    if(!stopped){setGreen(false);setZoom(1);await changeZoom(1);frame=0;setStatus("Ready for next student");}
                   }else{setGreen(false);setStatus("Remove ID card for next scan");}
                 }
-              }else{setGreen(false);setStatus("Searching full camera for printed roll…");}
+              }else{setGreen(false);misses++;if(misses%2===0){await changeZoom(misses%6===0?1:misses%6===2?1.5:2);}
+                setStatus("Searching printed roll · adaptive focus");}
             }
           }catch(e){if(!stopped){setStatus("Text recognition failed. Restart camera.");setPhase(e instanceof Error?e.message:"OCR error");}}
-          finally{busy=false;if(!stopped){setManual(false);timer=window.setTimeout(()=>void scan(),modeRef.current==="capture"?150:100);}}
+          finally{busy=false;if(!stopped){setManual(false);timer=window.setTimeout(()=>void scan(),60);}}
           
         }
         
-        startAuto.current=()=>{window.clearTimeout(timer);previous=undefined;void scan();};
+        startAuto.current=()=>{window.clearTimeout(timer);previous=undefined;frame=0;misses=0;void scan();};
         startAuto.current();
 
       }catch{if(!stopped)setStatus("Camera or OCR could not start. Allow camera access and check internet, then restart.");}
