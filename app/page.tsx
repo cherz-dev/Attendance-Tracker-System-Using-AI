@@ -32,7 +32,7 @@ export default async function HomePage() {
           <p className="muted">{data.dayKey} · {data.label} IST · Morning cut-off 8:30 · Absent from 9:30 · After-break 11:25</p>
         </div>
         {staff && <BoardActions />}
-        {staff && <div className="card" style={{ overflowX: "auto" }}>
+        {staff && <details className="dashboard-details"><summary>Full attendance register</summary><div style={{ overflowX: "auto" }}>
           <table>
             <thead><tr><th>Student</th><th>Morning</th><th>After break</th><th>Flag</th></tr></thead>
             <tbody>
@@ -47,9 +47,8 @@ export default async function HomePage() {
               {data.rows.length === 0 && <tr><td colSpan={4} className="muted">No students yet. Add them under People.</td></tr>}
             </tbody>
           </table>
-        </div>}
-        {staff && <section className="stack">
-          <h2 style={{ margin: 0 }}>Attendance notices</h2>
+        </div></details>}
+        {staff && <details className="dashboard-details"><summary>Attendance notices ({data.messages.length})</summary><section className="stack">
           {data.messages.map((m) => (
             <pre key={m.id} className="card" style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", margin: 0 }}>
               <strong style={{ color: "var(--primary)" }}>{m.kind.toUpperCase()}</strong>
@@ -57,7 +56,7 @@ export default async function HomePage() {
             </pre>
           ))}
           {data.messages.length === 0 && <p className="muted">No notices today.</p>}
-        </section>}
+        </section></details>}
       </div>
     </Shell>
   );
