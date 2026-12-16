@@ -1,0 +1,2 @@
+# Baileys bridge
+Run migration 005 in Neon. Use Node 22+, npm install, and DATABASE_URL in the environment. Run npm start from this directory. Keep auth private. Run only one instance. Admin dashboard reads QR and queues test messages through Neon; no public inbound port needed. A submitted message is not a delivery receipt. Jobs left sending after a crash require manual review. Use consenting test recipients only. Unofficial WhatsApp integration may be restricted. Automatic attendance notifications are not enabled yet.
