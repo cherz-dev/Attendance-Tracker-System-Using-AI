@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { todayBoard } from "@/lib/attendance";
 import { Shell } from "@/components/Shell";
+import { LiveDashboard } from "@/components/LiveDashboard";
 import { BoardActions } from "@/components/BoardActions";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +28,7 @@ export default async function HomePage() {
     <Shell name={user.name} role={user.role}>
       <div className="stack">
         <div>
-          <h1 style={{ margin: 0 }}>Today</h1>
+          <LiveDashboard rows={data.rows} day={data.dayKey} />
           <p className="muted">{data.dayKey} · {data.label} IST · Morning cut-off 8:30 · Absent from 9:30 · After-break 11:25</p>
         </div>
         {staff && <BoardActions />}
@@ -48,14 +49,14 @@ export default async function HomePage() {
           </table>
         </div>
         <section className="stack">
-          <h2 style={{ margin: 0 }}>Message outbox</h2>
+          <h2 style={{ margin: 0 }}>Attendance notices</h2>
           {data.messages.map((m) => (
             <pre key={m.id} className="card" style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", margin: 0 }}>
               <strong style={{ color: "var(--primary)" }}>{m.kind.toUpperCase()}</strong>
               {"\n"}{m.body}
             </pre>
           ))}
-          {data.messages.length === 0 && <p className="muted">Nothing sent today.</p>}
+          {data.messages.length === 0 && <p className="muted">No notices today.</p>}
         </section>
       </div>
     </Shell>
