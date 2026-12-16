@@ -41,7 +41,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
         const {createWorker,PSM}=await import("tesseract.js");
         worker=await createWorker("eng", 1, {logger: m => { if(!stopped) setPhase(m.status+" "+Math.round((m.progress||0)*100)+"%"); }});
         if(stopped){await worker.terminate();return;}
-        await worker.setParameters({tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789* ",tessedit_pageseg_mode:PSM.SINGLE_LINE});
+        await worker.setParameters({tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789* ",tessedit_pageseg_mode:PSM.SPARSE_TEXT});
         if(stopped)return;
         const track=stream.getVideoTracks()[0];
         const caps=track.getCapabilities?.() as (MediaTrackCapabilities & {focusMode?:string[]})|undefined;
@@ -55,36 +55,33 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               const probe=document.createElement("canvas");probe.width=64;probe.height=24;
               const pc=probe.getContext("2d",{willReadFrequently:true});
               if(!pc)return;
-              pc.drawImage(v,v.videoWidth*.05,v.videoHeight*.35,v.videoWidth*.90,v.videoHeight*.30,0,0,64,24);
+              pc.drawImage(v,0,0,v.videoWidth,v.videoHeight,0,0,64,24);
               const pixels=pc.getImageData(0,0,64,24).data;
               let edges=0,change=0;
               for(let i=4;i<pixels.length;i+=4){if(i%256!==0&&Math.abs(pixels[i]-pixels[i-4])>35)edges++;if(previous)change+=Math.abs(pixels[i]-previous[i]);}
               const stable=!!previous&&change/(64*24)<14;previous=pixels;
-              if(edges<12){setZoom(1);setStatus("Show printed roll number");return;}
+              if(edges<5){setZoom(1);setStatus("Show printed roll number");return;}
               if(modeRef.current==="capture"&&!stable){setStatus("Hold ID steady for automatic capture");return;}
               const c=document.createElement("canvas");
-              const z=modeRef.current==="auto"&&frame%3!==2?1.35:1;
-              setZoom(z);
-              const w=Math.round(v.videoWidth*.90/z),h=Math.round(v.videoHeight*(frame++%3===2?.40:.24)/z);
-              const scale=Math.max(1,Math.min(4,1800/w));
+              const regions=[[0,.45,.80,.55],[0,0,1,1],[0,.25,1,.75]];
+              const [rx,ry,rw,rh]=regions[frame++%regions.length];
+              setZoom(1);
+              const w=Math.round(v.videoWidth*rw),h=Math.round(v.videoHeight*rh);
+              const scale=Math.min(3,1500/w);
               c.width=Math.round(w*scale);c.height=Math.round(h*scale);
               const ctx=c.getContext("2d");
               if(!ctx)throw new Error("Canvas unavailable");
               ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);
               ctx.filter="grayscale(1) contrast(1.35)";
-              ctx.drawImage(v,Math.round((v.videoWidth-w)/2),Math.round((v.videoHeight-h)/2),w,h,0,0,c.width,c.height);
+              ctx.drawImage(v,Math.round(v.videoWidth*rx),Math.round(v.videoHeight*ry),w,h,0,0,c.width,c.height);
               
               
               setPhase("Reading captured strip…");
               
               let result=await worker.recognize(c);
               if(stopped)return;
-              if(!/(?:A|4)2(?:4|A)(?:A|4)[I1L](?:D|0|O)[0-9]{2}(?![0-9])/i.test(result.data.text.replace(/\s/g,""))){
-                await worker.setParameters({tessedit_pageseg_mode:PSM.SPARSE_TEXT});
-                try{result=await worker.recognize(c);}finally{await worker.setParameters({tessedit_pageseg_mode:PSM.SINGLE_LINE});}
-              }
               if(stopped)return;
-              const raw=result.data.text.toUpperCase().replace(/\s/g,"");
+              const raw=result.data.text.toUpperCase().split(/\r?\n/).map(line=>line.replace(/\s/g,"")).join("\n");
               // Allow common OCR confusions only in the known class prefix.
               // Never guess or replace the student's two digits.
               const matches=[...new Set(Array.from(raw.matchAll(/(?:A|4)2(?:4|A)(?:A|4)[I1L](?:D|0|O)([0-9]{2})(?![0-9])/g),m=>"A24AID"+m[1]))];
@@ -93,18 +90,19 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               setPhase("Recognition completed");
               if(match){
                 const roll=match;
+                setZoom(1.35);
                 {
                   setGreen(true);setStatus(roll);
                   if(last.current!==roll){
                     last.current=roll;
                     await callback.current(roll);
-                    if(!stopped){setGreen(false);setStatus("Ready for next student");}
+                    if(!stopped){setGreen(false);setZoom(1);setStatus("Ready for next student");}
                   }else{setGreen(false);setStatus("Remove ID card for next scan");}
                 }
-              }else{setGreen(false);setStatus("Align printed roll inside box · retrying");}
+              }else{setGreen(false);setStatus("Searching full camera for printed roll…");}
             }
           }catch(e){if(!stopped){setStatus("Text recognition failed. Restart camera.");setPhase(e instanceof Error?e.message:"OCR error");}}
-          finally{busy=false;if(!stopped){setManual(false);timer=window.setTimeout(()=>void scan(),modeRef.current==="capture"?350:250);}}
+          finally{busy=false;if(!stopped){setManual(false);timer=window.setTimeout(()=>void scan(),modeRef.current==="capture"?150:100);}}
           
         }
         
@@ -123,12 +121,10 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
       <button type="button" className={mode==="auto"?"btn":"btn secondary"} onClick={()=>changeMode("auto")}>Auto Scan</button>
     </div>
     <div style={{position:"relative",width:"100%",aspectRatio:ratio,background:"#111",overflow:"hidden",borderRadius:12}}>
-      <video ref={video} autoPlay muted playsInline style={{width:"100%",height:"100%",objectFit:"contain",transform:"scale("+zoom+")",transition:"transform 180ms ease"}}/>
-      <div style={{position:"absolute",left:"5%",right:"5%",top:"34%",height:"32%",border:"3px solid "+(green?"#22c55e":"white"),borderRadius:8,boxShadow:"0 0 0 999px rgba(0,0,0,.55)",pointerEvents:"none"}}/>
-      {ready&&!green&&<div className="barcode-sweep" style={{position:"absolute",left:"6%",right:"6%",top:"50%",height:2,background:"white",pointerEvents:"none"}}/>}
+      <video ref={video} autoPlay muted playsInline style={{width:"100%",height:"100%",objectFit:"contain",transform:"scale("+zoom+")",transformOrigin:"25% 75%",transition:"transform 180ms ease"}}/>
     </div>
     <p role="status" style={{fontWeight:800,color:green?"#166534":undefined}}>{status}</p>
-    <p className="muted">Place only the printed roll number below the barcode inside the white box. </p>
+    <p className="muted">Show the full ID card. Printed roll below the barcode is detected automatically. </p>
     {!ready&&<p className="muted">{phase}</p>}
     {ready&&!green&&quality&&<p className="muted">{quality}</p>}
     {ready&&<p className="muted">{manual?"Processing…":mode==="capture"?"Automatic capture enabled":"Adaptive zoom enabled"}</p>}
