@@ -14,6 +14,8 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
   const [manual,setManual] = useState(false);
   
   const [version,setVersion] = useState(0);
+  const [method,setMethod]=useState<"ocr"|"native"|"barcode">("ocr");
+  const [elapsed,setElapsed]=useState("");
   const [ratio,setRatio] = useState("4 / 3");
   const [mode,setMode]=useState<"capture"|"auto">("capture");
   const modeRef=useRef(mode);
@@ -22,7 +24,10 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
   const startAuto=useRef<()=>void>(()=>{});
   useEffect(()=>{
     let stopped=false, stream:MediaStream|undefined, worker:Worker|undefined, timer=0, busy=false;
-    let frame=0, misses=0, zoomLevel=1;
+    let frame=0, misses=0, zoomLevel=1, started=performance.now();
+    type Detector = {detect:(source:HTMLCanvasElement)=>Promise<Array<{rawValue?:string;rawText?:string}>>};
+    const native=globalThis as unknown as {TextDetector?:new()=>Detector;BarcodeDetector?:new(options:{formats:string[]})=>Detector};
+    let detector:Detector|undefined;
     let previous:Uint8ClampedArray|undefined;
     
     
@@ -38,11 +43,17 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
         await v.play();
         if(stopped)return;
         if(v.videoWidth&&v.videoHeight)setRatio(v.videoWidth+" / "+v.videoHeight);
+        if(method==="native"&&!native.TextDetector){setStatus("Method 2 unavailable on this browser. Choose Method 1 or 3.");return;}
+        if(method==="barcode"&&!native.BarcodeDetector){setStatus("Method 3 unavailable on this browser. Choose Method 1.");return;}
+        if(method==="native")detector=new (native.TextDetector!)();
+        if(method==="barcode")detector=new (native.BarcodeDetector!)({formats:["code_39","code_128","codabar"]});
+        if(method==="ocr"){
         setStatus("Loading OCR engine…");
         const {createWorker,PSM}=await import("tesseract.js");
         worker=await createWorker("eng", 1, {logger: m => { if(!stopped) setPhase(m.status+" "+Math.round((m.progress||0)*100)+"%"); }});
         if(stopped){await worker.terminate();return;}
         await worker.setParameters({tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789* ",tessedit_pageseg_mode:PSM.SPARSE_TEXT});
+        }
         if(stopped)return;
         const track=stream.getVideoTracks()[0];
         const caps=track.getCapabilities?.() as (MediaTrackCapabilities & {focusMode?:string[];zoom?:{min:number;max:number;step:number}})|undefined;
@@ -52,7 +63,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
         };
         setReady(true);setStatus("Ready for next student");
         async function scan(){
-          if(stopped||!worker||!v||busy)return;
+          if(stopped||(!worker&&!detector)||!v||busy)return;
           busy=true; window.clearTimeout(timer); setManual(true);
           try{
             if(v.readyState>=2&&v.videoWidth){
@@ -68,7 +79,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               if(modeRef.current==="capture"&&!stable&&frame===0){frame++;return;}
               const c=document.createElement("canvas");
               const regions=[[0,.45,.80,.55],[0,0,1,1],[.15,.20,.70,.65],[0,.25,1,.75],[0,.15,.65,.60],[.35,.35,.65,.65]];
-              const [rx,ry,rw,rh]=regions[frame++%regions.length];
+              const [rx,ry,rw,rh]=method==="barcode"?[0,0,1,1]:regions[frame%regions.length];frame++;
               const w=Math.round(v.videoWidth*rw),h=Math.round(v.videoHeight*rh);
               const scale=Math.min(3,Math.max(1, (rw===1?1800:1400)/w));
               c.width=Math.round(w*scale);c.height=Math.round(h*scale);
@@ -85,11 +96,12 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
                 const raw=value.toUpperCase().split(/\r?\n/).map(line=>line.replace(/\s/g,"")).join("\n");
                 return [...new Set(Array.from(raw.matchAll(/(?:A|4)2(?:4|A)(?:A|4)[I1L](?:D|0|O)([0-9]{2})(?![0-9])/g),m=>"A24AID"+m[1]))];
               };
-              let result=await worker.recognize(c);
+              let result:{data:{text:string;confidence:number}};
+              if(detector){const found=await detector.detect(c);result={data:{text:found.map(x=>x.rawValue??x.rawText??"").join("\n"),confidence:0}};}else{result=await worker!.recognize(c);}
               if(stopped)return;
               let matches=extract(result.data.text);
               // Retry difficult frames with adaptive local thresholding.
-              if(matches.length===0){
+              if(matches.length===0&&worker){
                 const im=ctx.getImageData(0,0,c.width,c.height);
                 const W=c.width,H=c.height,stride=W+1;
                 const integral=new Float64Array(stride*(H+1));
@@ -108,7 +120,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               }
               const raw=result.data.text.trim();
               const match=matches.length===1?matches[0]:null;
-              setQuality("OCR confidence: "+Math.round(result.data.confidence)+"% · "+(match?"Valid roll found":raw?"Text read, but no valid class roll":"No text recognized"));
+              setQuality((method==="ocr"?"OCR confidence: "+Math.round(result.data.confidence)+"% · ":"Native detector · ")+(match?"Valid roll found":raw?"Text read, but no valid class roll":"No text recognized"));
               setPhase("Recognition completed");
               if(match){
                 const roll=match;
@@ -117,7 +129,9 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
                   setGreen(true);setStatus(roll);
                   if(last.current!==roll){
                     last.current=roll;
+                    setElapsed("Detection: "+((performance.now()-started)/1000).toFixed(2)+" s");
                     await callback.current(roll);
+                    setElapsed("Detection + submission: "+((performance.now()-started)/1000).toFixed(2)+" s");started=performance.now();
                     if(!stopped){setGreen(false);setZoom(1);await changeZoom(1);frame=0;setStatus("Ready for next student");}
                   }else{setGreen(false);setStatus("Remove ID card for next scan");}
                 }
@@ -136,9 +150,11 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
     }
     void start();
     return()=>{stopped=true;startAuto.current=()=>{};window.clearTimeout(timer);stream?.getTracks().forEach(t=>t.stop());if(worker)void worker.terminate();};
-  },[version]);
+  },[version,method]);
   function changeMode(next:"capture"|"auto"){modeRef.current=next;setMode(next);setZoom(1);setStatus("Ready for next student");startAuto.current();}
   return <div>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:12}}>{(["ocr","native","barcode"] as const).map((m,i)=><button key={m} type="button" className={method===m?"btn":"btn secondary"} onClick={()=>{setElapsed("");setMethod(m);}}>Method {i+1}: {m==="ocr"?"Tesseract":m==="native"?"Native Text":"Native Barcode (test)"}</button>)}</div>
+    {elapsed&&<p className="muted">{elapsed}</p>}
     <div style={{display:"flex",gap:8,marginBottom:12}}>
       <button type="button" className={mode==="capture"?"btn":"btn secondary"} onClick={()=>changeMode("capture")}>Auto Capture</button>
       <button type="button" className={mode==="auto"?"btn":"btn secondary"} onClick={()=>changeMode("auto")}>Auto Scan</button>
