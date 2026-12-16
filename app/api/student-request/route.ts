@@ -20,7 +20,8 @@ export async function POST(req:Request){
  const kind=b.kind,roll=String(b.rollNo||"").trim().toUpperCase(),email=String(b.email||"").trim().toLowerCase(),password=String(b.password||"");
  if(!["register","reset"].includes(kind)||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||password.length<10||Buffer.byteLength(password)>72)return NextResponse.json({error:"Enter valid details and a password of at least 10 characters."},{status:400});
  const hash=await hashPassword(password);
- await query("insert into student_account_requests(kind,roll_no,email,password_hash) select $1,$2,$3,$4 where exists(select 1 from students where roll_no=$2 and active=true) and (($1='register' and not exists(select 1 from users where email=$3 or (role='student' and roll_no=$2))) or ($1='reset' and exists(select 1 from users where role='student' and roll_no=$2 and email=$3))) on conflict(kind,roll_no) do nothing",[kind,roll,email,hash]);
+ const inserted=await query("insert into student_account_requests(kind,roll_no,email,password_hash) select $1,$2,$3,$4 where exists(select 1 from students where roll_no=$2 and active=true) and (($1='register' and not exists(select 1 from users where email=$3 or (role='student' and roll_no=$2))) or ($1='reset' and exists(select 1 from users where role='student' and roll_no=$2 and email=$3))) on conflict(kind,roll_no) do nothing returning id",[kind,roll,email,hash]);
+ if(kind==="register"&&!inserted.length){const pending=await query("select id from student_account_requests where kind=$1 and roll_no=$2 and email=$3",[kind,roll,email]);if(pending.length)return NextResponse.json({ok:true,pending:true});return NextResponse.json({error:"Registration could not be submitted. Ask admin to check your active student roll, existing account or pending request."},{status:409});}
  return NextResponse.json({ok:true});
  }catch(e){return NextResponse.json({error:e instanceof Error?e.message:"Request failed"},{status:400});}
 }
