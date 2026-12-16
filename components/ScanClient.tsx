@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import { Scanner } from "./Scanner";
+import { cleanBarcodeDisplay } from "@/lib/barcode";
 
 function deviceId() {
   const key = "hallmark-device";
@@ -13,13 +14,6 @@ function deviceId() {
   return id;
 }
 
-function normalizeRoll(raw: string) {
-  return raw
-    .trim()
-    .toUpperCase()
-    .replace(/^\*+|\*+$/g, "")
-    .replace(/\s+/g, "");
-}
 
 export function ScanClient() {
   const [roll, setRoll] = useState("");
@@ -29,8 +23,8 @@ export function ScanClient() {
   const busyRef = useRef(false);
 
   const submit = useCallback(async (raw: string) => {
-    const value = normalizeRoll(raw);
-    if (!value) return;
+    const value = cleanBarcodeDisplay(raw);
+    if (!value) { setFlash("Invalid roll. Expected A24AID followed by the student number."); return; }
     setDecoded(value);
     if (busyRef.current) return;
     busyRef.current = true;
@@ -73,7 +67,7 @@ export function ScanClient() {
       <section>
         <h1 style={{ marginTop: 0 }}>Scan ID</h1>
         <p className="muted">
-          Show any barcode. The encoded text appears immediately — same as a barcode reader app.
+          Show your college ID barcode. Only the class roll number is accepted.
         </p>
         <Scanner onCode={(code) => void submit(code)} />
         {decoded && (
@@ -85,7 +79,7 @@ export function ScanClient() {
           </div>
         )}
       </section>
-      <section className="card stack">
+      <section className="card stack scan-entry">
         <h2 style={{ margin: 0 }}>Type roll if camera misses</h2>
         <form
           onSubmit={(e) => {
