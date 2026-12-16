@@ -1,9 +1,14 @@
 "use client";
 
+import {useEffect,useState} from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
 export function Shell({ name, role, children }: { name: string; role: string; children: React.ReactNode }) {
+  const [clock,setClock]=useState("");
+  const [dark,setDark]=useState(false);
+  useEffect(()=>{const saved=localStorage.getItem("hallmark-theme");setDark(saved?saved==="dark":window.matchMedia("(prefers-color-scheme: dark)").matches);const tick=()=>setClock(new Date().toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:true}));tick();const id=setInterval(tick,1000);return()=>clearInterval(id);},[]);
+  useEffect(()=>{document.documentElement.dataset.theme=dark?"dark":"light";},[dark]);
   const path = usePathname();
   const router = useRouter();
   const links = [
@@ -33,6 +38,8 @@ export function Shell({ name, role, children }: { name: string; role: string; ch
             <Link key={l.href} href={l.href} className={path === l.href ? "active" : ""}>{l.label}</Link>
           ))}
         </nav>
+        <span className="site-clock">{clock || "Loading clock"} <small>IST</small></span>
+        <button className="btn secondary" type="button" aria-label="Toggle dark mode" onClick={()=>{localStorage.setItem("hallmark-theme",dark?"light":"dark");setDark(!dark);}}>{dark?"☀ Light":"☾ Dark"}</button>
         <span className="muted">{name}</span>
         <button className="btn secondary" type="button" onClick={() => void logout()}>Logout</button>
       </header>
