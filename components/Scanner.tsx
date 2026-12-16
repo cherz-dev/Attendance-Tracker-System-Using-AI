@@ -14,7 +14,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
   const [manual,setManual] = useState(false);
   
   const [version,setVersion] = useState(0);
-  const [method,setMethod]=useState<"ocr"|"native"|"barcode">("ocr");
+  const [method,setMethod]=useState<"ocr"|"native"|"barcode">("barcode");
   const [elapsed,setElapsed]=useState("");
   const [ratio,setRatio] = useState("4 / 3");
   const [mode,setMode]=useState<"capture"|"auto">("capture");
@@ -153,7 +153,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
   },[version,method]);
   function changeMode(next:"capture"|"auto"){modeRef.current=next;setMode(next);setZoom(1);setStatus("Ready for next student");startAuto.current();}
   return <div>
-    <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:12}}>{(["ocr","native","barcode"] as const).map((m,i)=><button key={m} type="button" className={method===m?"btn":"btn secondary"} onClick={()=>{setElapsed("");setMethod(m);}}>Method {i+1}: {m==="ocr"?"Tesseract":m==="native"?"Native Text":"Native Barcode (test)"}</button>)}</div>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:12}}>{(["ocr","native","barcode"] as const).map((m,i)=><button key={m} type="button" className={method===m?"btn":"btn secondary"} onClick={()=>{setElapsed("");setMethod(m);}}>Method {i+1}: {m==="ocr"?"Tesseract":m==="native"?"Native Text":"Native Barcode (default)"}</button>)}</div>
     {elapsed&&<p className="muted">{elapsed}</p>}
     <div style={{display:"flex",gap:8,marginBottom:12}}>
       <button type="button" className={mode==="capture"?"btn":"btn secondary"} onClick={()=>changeMode("capture")}>Auto Capture</button>
