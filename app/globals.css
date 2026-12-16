@@ -109,3 +109,12 @@ th, td {
 }
 .stack { display: grid; gap: 0.75rem; }
 .error { color: var(--bad); font-size: 0.9rem; }
+
+.grid2 { grid-template-columns: minmax(0, 1fr); align-items: start; }
+.grid2 > * { min-width: 0; }
+@media (min-width: 800px) { .grid2 { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); } }
+.scan-entry { align-content: start; }
+.scan-entry input { min-width: 0; }
+@keyframes barcode-sweep { from { transform: translateY(-35px); } to { transform: translateY(35px); } }
+.barcode-sweep { animation: barcode-sweep 1.1s ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) { .barcode-sweep { animation: none; } }
