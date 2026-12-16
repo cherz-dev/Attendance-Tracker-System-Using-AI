@@ -9,9 +9,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
   const [status,setStatus] = useState("Loading text recognition…");
   const [ready,setReady] = useState(false);
   const [green,setGreen] = useState(false);
-  const [count,setCount] = useState(0);
   const [quality,setQuality] = useState("");
-  const [preview,setPreview] = useState("");
   const [phase,setPhase] = useState("Starting");
   const [manual,setManual] = useState(false);
   const trigger = useRef<() => void>(()=>{});
@@ -20,9 +18,9 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
   const last = useRef({roll:"",time:0});
   useEffect(()=>{
     let stopped=false, stream:MediaStream|undefined, worker:Worker|undefined, timer=0, busy=false;
-    let attempt=0;
     
-    setReady(false); setGreen(false); setCount(0);
+    
+    setReady(false); setGreen(false); 
     async function start(){
       try {
         setStatus("Starting camera…");
@@ -40,7 +38,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
         if(stopped){await worker.terminate();return;}
         await worker.setParameters({tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789* ",tessedit_pageseg_mode:PSM.SINGLE_LINE});
         if(stopped)return;
-        setReady(true);setStatus("Scanning printed roll number…");
+        setReady(true);setStatus("Ready. Align roll number and tap Capture.");
         async function scan(){
           if(stopped||!worker||!v||busy)return;
           busy=true; window.clearTimeout(timer); setManual(true);
@@ -48,17 +46,17 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
             if(v.readyState>=2&&v.videoWidth){
               const c=document.createElement("canvas");
               const w=Math.round(v.videoWidth*.90),h=Math.round(v.videoHeight*.20);
-              const scale=Math.max(1,Math.min(4,1600/w));
+              const scale=Math.min(2,1000/w);
               c.width=Math.round(w*scale);c.height=Math.round(h*scale);
               const ctx=c.getContext("2d");
               if(!ctx)throw new Error("Canvas unavailable");
               ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);
-              ctx.filter=attempt%2===0?"grayscale(1) contrast(1.5)":"grayscale(1)";
+              ctx.filter="grayscale(1) contrast(1.35)";
               ctx.drawImage(v,Math.round(v.videoWidth*.05),Math.round(v.videoHeight*.40),w,h,0,0,c.width,c.height);
-              setPreview(c.toDataURL("image/jpeg",.75));
-              setCount(n=>n+1);
+              
+              
               setPhase("Reading captured strip…");
-              await worker.setParameters({tessedit_pageseg_mode:attempt++%2===0?PSM.SINGLE_LINE:PSM.SPARSE_TEXT});
+              
               const result=await worker.recognize(c);
               if(stopped)return;
               const raw=result.data.text.toUpperCase().replace(/\s/g,"");
@@ -74,14 +72,14 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
                     last.current={roll,time:Date.now()};callback.current(roll);
                   }
                 }
-              }else{setGreen(false);setStatus("Scanning printed roll number…");}
+              }else{setGreen(false);setStatus("Roll not found. Align printed text and capture again.");}
             }
           }catch(e){if(!stopped){setStatus("Text recognition failed. Restart camera.");setPhase(e instanceof Error?e.message:"OCR error");}}
           finally{busy=false;if(!stopped)setManual(false);}
-          if(!stopped)timer=window.setTimeout(()=>void scan(),350);
+          
         }
         trigger.current=()=>void scan();
-        void scan();
+
       }catch{if(!stopped)setStatus("Camera or OCR could not start. Allow camera access and check internet, then restart.");}
     }
     void start();
@@ -94,10 +92,10 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
       {ready&&!green&&<div className="barcode-sweep" style={{position:"absolute",left:"6%",right:"6%",top:"50%",height:2,background:"white",pointerEvents:"none"}}/>}
     </div>
     <p role="status" style={{fontWeight:800,color:green?"#166534":undefined}}>{status}</p>
-    <p className="muted">Place only the printed roll number below the barcode inside the white box. OCR attempts: {count}</p>
-    <p className="muted">{phase} · {quality}</p>
-    {preview&&<div><p className="muted">Actual text crop being read:</p><img src={preview} alt="Captured roll number strip" style={{width:"100%",display:"block",border:"1px solid #aaa"}}/></div>}
-    <button type="button" className="btn" disabled={!ready||manual} onClick={()=>trigger.current()}>Capture &amp; read text</button>{" "}
+    <p className="muted">Place only the printed roll number below the barcode inside the white box. </p>
+    {!ready&&<p className="muted">{phase}</p>}
+    {ready&&!green&&quality&&<p className="muted">{quality}</p>}
+    <button type="button" className="btn" disabled={!ready||manual} onClick={()=>trigger.current()}>{manual?"Reading…":"Capture & Scan"}</button>{" "}
     <button type="button" className="btn secondary" onClick={()=>setVersion(n=>n+1)}>Restart camera</button>
   </div>;
 }
