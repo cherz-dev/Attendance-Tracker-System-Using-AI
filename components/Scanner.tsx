@@ -67,7 +67,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               if(edges<5){setStatus("Show printed roll number");return;}
               if(modeRef.current==="capture"&&!stable&&frame===0){frame++;return;}
               const c=document.createElement("canvas");
-              const regions=[[0,.45,.80,.55],[0,0,1,1],[.15,.20,.70,.65],[0,.25,1,.75]];
+              const regions=[[0,.45,.80,.55],[0,0,1,1],[.15,.20,.70,.65],[0,.25,1,.75],[0,.15,.65,.60],[.35,.35,.65,.65]];
               const [rx,ry,rw,rh]=regions[frame++%regions.length];
               const w=Math.round(v.videoWidth*rw),h=Math.round(v.videoHeight*rh);
               const scale=Math.min(3,Math.max(1, (rw===1?1800:1400)/w));
@@ -81,12 +81,32 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               
               setPhase("Reading captured strip…");
               
-              const result=await worker.recognize(c);
+              const extract=(value:string)=>{
+                const raw=value.toUpperCase().split(/\r?\n/).map(line=>line.replace(/\s/g,"")).join("\n");
+                return [...new Set(Array.from(raw.matchAll(/(?:A|4)2(?:4|A)(?:A|4)[I1L](?:D|0|O)([0-9]{2})(?![0-9])/g),m=>"A24AID"+m[1]))];
+              };
+              let result=await worker.recognize(c);
               if(stopped)return;
-              const raw=result.data.text.toUpperCase().split(/\r?\n/).map(line=>line.replace(/\s/g,"")).join("\n");
-              // Allow common OCR confusions only in the known class prefix.
-              // Never guess or replace the student's two digits.
-              const matches=[...new Set(Array.from(raw.matchAll(/(?:A|4)2(?:4|A)(?:A|4)[I1L](?:D|0|O)([0-9]{2})(?![0-9])/g),m=>"A24AID"+m[1]))];
+              let matches=extract(result.data.text);
+              // Retry difficult frames with adaptive local thresholding.
+              if(matches.length===0){
+                const im=ctx.getImageData(0,0,c.width,c.height);
+                const W=c.width,H=c.height,stride=W+1;
+                const integral=new Float64Array(stride*(H+1));
+                for(let y=0;y<H;y++){let sum=0;for(let x=0;x<W;x++){sum+=im.data[(y*W+x)*4];integral[(y+1)*stride+x+1]=integral[y*stride+x+1]+sum;}}
+                const radius=Math.max(8,Math.round(W/90));
+                for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+                  const l=Math.max(0,x-radius),r=Math.min(W,x+radius+1),t=Math.max(0,y-radius),b=Math.min(H,y+radius+1);
+                  const mean=(integral[b*stride+r]-integral[t*stride+r]-integral[b*stride+l]+integral[t*stride+l])/((r-l)*(b-t));
+                  const i=(y*W+x)*4,v=im.data[i]<mean-12?0:255;
+                  im.data[i]=im.data[i+1]=im.data[i+2]=v;
+                }
+                ctx.putImageData(im,0,0);
+                result=await worker.recognize(c);
+                if(stopped)return;
+                matches=extract(result.data.text);
+              }
+              const raw=result.data.text.trim();
               const match=matches.length===1?matches[0]:null;
               setQuality("OCR confidence: "+Math.round(result.data.confidence)+"% · "+(match?"Valid roll found":raw?"Text read, but no valid class roll":"No text recognized"));
               setPhase("Recognition completed");
