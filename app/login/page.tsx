@@ -24,7 +24,7 @@ export default function LoginPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed");
-      router.push("/");
+      router.push(data.role === "student" ? "/biometric" : "/");
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed");
@@ -36,14 +36,14 @@ export default function LoginPage() {
   return (
     <main className="shell" style={{ maxWidth: 440, paddingTop: "3rem" }}>
       <div className="card stack">
-        <h1 style={{ margin: 0 }}>Staff desk</h1>
-        <p className="muted">Students do not log in. The site opens straight on Scan.</p>
+        <h1 style={{ margin: 0 }}>Student / Staff Login</h1>
+        <p className="muted">Students sign in with the account created by their admin to use biometric attendance. OCR scanning remains available without login.</p>
         <Link href="/scan" className="btn" style={{ textAlign: "center" }}>Open student scan</Link>
         <form onSubmit={submit} className="stack">
-          <input type="email" placeholder="Staff email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <input type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
           <PasswordField value={password} onChange={setPassword} placeholder="Password" required />
           {error && <p className="error">{error}</p>}
-          <button className="btn secondary" disabled={busy} type="submit">{busy ? "Please wait…" : "Staff sign in"}</button>
+          <button className="btn secondary" disabled={busy} type="submit">{busy ? "Please wait…" : "Sign in"}</button>
         </form>
         <Link href="/admin/login" className="muted" style={{ textAlign: "center" }}>Admin desk</Link>
       </div>
