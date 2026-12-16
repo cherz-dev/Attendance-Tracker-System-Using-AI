@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import {createHmac,timingSafeEqual} from "node:crypto";
 import bcrypt from "bcryptjs";
 import { query } from "./db";
 
@@ -13,6 +14,7 @@ export type User = {
 };
 
 const COOKIE = "hallmark_session";
+function sign(value:string){const secret=process.env.SESSION_SECRET || process.env.DATABASE_URL; if(!secret)throw new Error("Session secret missing");return createHmac("sha256",secret).update(value).digest("hex");}
 
 export async function hashPassword(password: string) {
   return bcrypt.hash(password, 10);
@@ -24,7 +26,8 @@ export async function verifyPassword(password: string, hash: string) {
 
 export async function createSession(userId: number) {
   const jar = await cookies();
-  jar.set(COOKIE, String(userId), {
+  const value=`${userId}.${Date.now()+14*86400000}`;
+  jar.set(COOKIE, `${value}.${sign(value)}`, {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
@@ -42,9 +45,12 @@ export async function getCurrentUser(): Promise<User | null> {
   const jar = await cookies();
   const id = jar.get(COOKIE)?.value;
   if (!id) return null;
+  const [uid,expiry,signature]=id.split(".");
+  if(!/^\d+$/.test(uid||"")||!/^\d+$/.test(expiry||"")||Number(expiry)<Date.now()||!signature||! /^[a-f0-9]{64}$/.test(signature))return null;
+  if(!timingSafeEqual(Buffer.from(signature),Buffer.from(sign(`${uid}.${expiry}`))))return null;
   const rows = await query<User>(
     `select id, email, name, role, roll_no from users where id = $1`,
-    [Number(id)],
+    [Number(uid)],
   );
   return rows[0] ?? null;
 }
