@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Worker } from "tesseract.js";
 
-export function Scanner({onCode}: {onCode:(code:string)=>void}) {
+export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
   const video = useRef<HTMLVideoElement>(null);
   const callback = useRef(onCode);
   callback.current = onCode;
@@ -15,7 +15,10 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
   const trigger = useRef<() => void>(()=>{});
   const [version,setVersion] = useState(0);
   const [ratio,setRatio] = useState("4 / 3");
-  const last = useRef({roll:"",time:0});
+  const [mode,setMode]=useState<"capture"|"auto">("capture");
+  const modeRef=useRef(mode);
+  const last=useRef("");
+  const startAuto=useRef<()=>void>(()=>{});
   useEffect(()=>{
     let stopped=false, stream:MediaStream|undefined, worker:Worker|undefined, timer=0, busy=false;
     
@@ -38,7 +41,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
         if(stopped){await worker.terminate();return;}
         await worker.setParameters({tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789* ",tessedit_pageseg_mode:PSM.SINGLE_LINE});
         if(stopped)return;
-        setReady(true);setStatus("Ready. Align roll number and tap Capture.");
+        setReady(true);setStatus("Ready for next student");
         async function scan(){
           if(stopped||!worker||!v||busy)return;
           busy=true; window.clearTimeout(timer); setManual(true);
@@ -74,24 +77,33 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
                 const roll=match;
                 {
                   setGreen(true);setStatus(roll);
-                  if(last.current.roll!==roll||Date.now()-last.current.time>15000){
-                    last.current={roll,time:Date.now()};callback.current(roll);
-                  }
+                  if(last.current!==roll || modeRef.current==="capture"){
+                    last.current=roll;
+                    await callback.current(roll);
+                    if(!stopped){setGreen(false);setStatus("Ready for next student");}
+                  }else{setGreen(false);setStatus("Remove ID card for next scan");}
                 }
-              }else{setGreen(false);setStatus("Roll not found. Align printed text and capture again.");}
+              }else{setGreen(false);setStatus(modeRef.current==="auto"?"Ready for next student":"Roll not found. Align printed text and capture again.");}
             }
           }catch(e){if(!stopped){setStatus("Text recognition failed. Restart camera.");setPhase(e instanceof Error?e.message:"OCR error");}}
-          finally{busy=false;if(!stopped)setManual(false);}
+          finally{busy=false;if(!stopped){setManual(false);if(modeRef.current==="auto")timer=window.setTimeout(()=>void scan(),650);}}
           
         }
         trigger.current=()=>void scan();
+        startAuto.current=()=>{window.clearTimeout(timer);if(modeRef.current==="auto")void scan();};
+        startAuto.current();
 
       }catch{if(!stopped)setStatus("Camera or OCR could not start. Allow camera access and check internet, then restart.");}
     }
     void start();
-    return()=>{stopped=true;trigger.current=()=>{};window.clearTimeout(timer);stream?.getTracks().forEach(t=>t.stop());if(worker)void worker.terminate();};
+    return()=>{stopped=true;trigger.current=()=>{};startAuto.current=()=>{};window.clearTimeout(timer);stream?.getTracks().forEach(t=>t.stop());if(worker)void worker.terminate();};
   },[version]);
+  function changeMode(next:"capture"|"auto"){modeRef.current=next;setMode(next);setStatus("Ready for next student");startAuto.current();}
   return <div>
+    <div style={{display:"flex",gap:8,marginBottom:12}}>
+      <button type="button" className={mode==="capture"?"btn":"btn secondary"} onClick={()=>changeMode("capture")}>Capture Scan</button>
+      <button type="button" className={mode==="auto"?"btn":"btn secondary"} onClick={()=>changeMode("auto")}>Auto Scan</button>
+    </div>
     <div style={{position:"relative",width:"100%",aspectRatio:ratio,background:"#111",overflow:"hidden",borderRadius:12}}>
       <video ref={video} autoPlay muted playsInline style={{width:"100%",height:"100%",objectFit:"contain"}}/>
       <div style={{position:"absolute",left:"5%",right:"5%",top:"40%",height:"20%",border:"3px solid "+(green?"#22c55e":"white"),borderRadius:8,boxShadow:"0 0 0 999px rgba(0,0,0,.55)",pointerEvents:"none"}}/>
@@ -101,7 +113,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
     <p className="muted">Place only the printed roll number below the barcode inside the white box. </p>
     {!ready&&<p className="muted">{phase}</p>}
     {ready&&!green&&quality&&<p className="muted">{quality}</p>}
-    <button type="button" className="btn" disabled={!ready||manual} onClick={()=>trigger.current()}>{manual?"Reading…":"Capture & Scan"}</button>{" "}
+    {mode==="capture"&&<button type="button" className="btn" disabled={!ready||manual} onClick={()=>trigger.current()}>{manual?"Reading…":"Capture & Scan"}</button>}{" "}
     <button type="button" className="btn secondary" onClick={()=>setVersion(n=>n+1)}>Restart camera</button>
   </div>;
 }
