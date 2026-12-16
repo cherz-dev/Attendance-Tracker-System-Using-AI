@@ -112,7 +112,7 @@ export function ReportsView() {
           </tbody>
         </table>
       </div>
-      <h2 style={{ margin: 0 }}>Day by day</h2>
+      <div className="card stack"><h2>Attendance trend</h2>{byDay.map(d=><div key={d.day}><small>{d.day}</small><div style={{display:"flex",height:14,borderRadius:8,overflow:"hidden"}}>{[[d.present,"#16a34a"],[d.late,"#d97706"],[d.absent,"#dc2626"]].map(([n,c])=><div key={String(c)} title={String(n)} style={{flex:Number(n),background:String(c)}}/>)}</div></div>)}<small>Green: present · Amber: late · Red: absent</small></div><div className="card"><h2>75% recovery calculator</h2>{rows.filter(r=>r.days>0&&r.pct<75).map(r=><p key={r.rollNo}>{r.name}: {Math.max(0,3*r.days-4*(r.present+r.late))} consecutive attended days needed</p>)}<small>Assumes every future class day is attended.</small></div><h2 style={{ margin: 0 }}>Day by day</h2>
       <div className="card" style={{ overflowX: "auto" }}>
         <table>
           <thead><tr><th>Date</th><th>Present</th><th>Late</th><th>Not scanned</th></tr></thead>
