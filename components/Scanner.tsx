@@ -18,7 +18,7 @@ type Region = { x: number; y: number; w: number; h: number };
 const FORMATS = ["code_128", "code_39"];
 
 // Roll pattern used across the app (see lib/barcode.ts). A pattern match needs fewer confirmations.
-const ROLL_RE = /^[A-Z]\d{2}[A-Z]{2,5}\d{2,5}$/;
+const ROLL_RE = /^A24AID\d{1,5}$/;
 
 // Same strip is drawn on screen AND cropped for decoding, so they always match.
 const STRIP = { top: 0.25, height: 0.50 };
@@ -63,7 +63,7 @@ function drawRegion(
   const h = sh * r.h;
   if (w < 8 || h < 8) return null;
   // Preserve native webcam pixels; avoid interpolating narrow barcode bars.
-  const scale = Math.min(1, 1920 / w);
+  const scale = Math.min(1, 2560 / w);
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(w * scale));
   canvas.height = Math.max(1, Math.round(h * scale));
@@ -95,7 +95,7 @@ function cameraErrorMessage(e: unknown) {
 async function openCamera(): Promise<MediaStream> {
   if (!navigator.mediaDevices?.getUserMedia) throw new DOMException("no mediaDevices", "SecurityError");
   const tries: MediaStreamConstraints[] = [
-    { audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
+    { audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1440 } } },
     { audio: false, video: { width: { ideal: 1280 }, height: { ideal: 720 } } },
     { audio: false, video: true },
   ];
@@ -119,6 +119,11 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
   const [msg, setMsg] = useState("Starting camera…");
   const [hint, setHint] = useState("");
   const [info, setInfo] = useState("");
+  const [attempts, setAttempts] = useState(0);
+  const [active, setActive] = useState(false);
+  const [green, setGreen] = useState(false);
+  const greenTimer = useRef(0);
+  const [cameraVersion, setCameraVersion] = useState(0);
   // A webcam stream is NOT mirrored by the browser, so default = normal view.
   const [mirror, setMirror] = useState(false);
   const [ratio, setRatio] = useState("16 / 9");
@@ -130,12 +135,15 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
 
   function emit(text: string) {
     const cleaned = cleanBarcodeDisplay(text);
-    if (!cleaned || cleaned.length < 4) return;
+    if (!cleaned) return;
     const now = Date.now();
     if (cleaned === last.current && now - lastAt.current < 2000) return;
     last.current = cleaned;
     lastAt.current = now;
-    setMsg(`Barcode: ${cleaned}`);
+    setMsg(`Barcode detected: ${cleaned}`);
+    setGreen(true);
+    window.clearTimeout(greenTimer.current);
+    greenTimer.current = window.setTimeout(() => { setGreen(false); setMsg("Scanning… show the next ID"); }, 1800);
     cb.current(cleaned);
   }
 
@@ -174,7 +182,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
     if (det) {
       try {
         const hits = await det.detect(canvas);
-        if (hits[0]?.rawValue) return hits[0].rawValue;
+        for (const hit of hits) { const roll = cleanBarcodeDisplay(hit.rawValue); if (roll) return roll; }
       } catch {
         /* fall through to ZXing */
       }
@@ -182,11 +190,25 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
     try {
       const reader = await ensureReader();
       const text = reader.decodeFromCanvas(canvas)?.getText?.();
-      if (text) return text;
+      if (text && cleanBarcodeDisplay(text)) return cleanBarcodeDisplay(text);
     } catch {
-      /* NotFoundException = no barcode in this crop, totally normal */
+      /* Try a linear-barcode decoder with global threshold below. */
     }
-    return null;
+    try {
+      const { MultiFormatReader, BarcodeFormat, DecodeHintType, RGBLuminanceSource, BinaryBitmap, GlobalHistogramBinarizer } = await import("@zxing/library");
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      const { width, height } = canvas;
+      const rgba = ctx.getImageData(0, 0, width, height).data;
+      const gray = new Uint8ClampedArray(width * height);
+      for (let i = 0; i < gray.length; i++) gray[i] = (rgba[i*4] + 2*rgba[i*4+1] + rgba[i*4+2]) >> 2;
+      const hints = new Map();
+      hints.set(DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.CODE_39, BarcodeFormat.CODE_128]);
+      hints.set(DecodeHintType.TRY_HARDER, true);
+      const reader = new MultiFormatReader();
+      const result = reader.decode(new BinaryBitmap(new GlobalHistogramBinarizer(new RGBLuminanceSource(gray, width, height))), hints);
+      return cleanBarcodeDisplay(result.getText()) || null;
+    } catch { return null; }
   }
 
   /** Prefer the guide region, then try the full frame for a valid roll barcode. */
@@ -196,7 +218,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
         const c = drawRegion(source, sw, sh, region, false, normalize);
         if (!c) continue;
         const text = await decodeCanvas(c);
-        if (text && ROLL_RE.test(text.trim().toUpperCase().replace(/^\*+|\*+$/g, ""))) return text;
+        if (text && cleanBarcodeDisplay(text)) return cleanBarcodeDisplay(text);
       }
     }
     return null;
@@ -205,16 +227,16 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
   /** A read only counts after the SAME text is seen several times: real barcodes repeat, noise doesn't. */
   const votes = useRef<{ v: string; t: number }[]>([]);
   function handleRead(raw: string) {
-    const v = raw.trim().toUpperCase().replace(/^\*+|\*+$/g, "");
+    const v = cleanBarcodeDisplay(raw);
     if (!ROLL_RE.test(v)) return;
     const now = Date.now();
     votes.current = votes.current.filter((x) => now - x.t < 6000);
     votes.current.push({ v, t: now });
     const n = votes.current.filter((x) => x.v === v).length;
-    const need = ROLL_RE.test(v) ? 2 : 3;
+    const need = 1;
     if (n >= need) {
       votes.current = [];
-      setInfo(`Raw read: ${raw}`);
+      
       emit(v);
     } else {
       setMsg(`Reading… ${v} (${n}/${need})`);
@@ -225,6 +247,9 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
     let stop = false;
     let stream: MediaStream | null = null;
     let timer = 0;
+    setActive(false);
+    setAttempts(0);
+    setMsg("Starting camera…");
 
     async function start() {
       const video = videoRef.current;
@@ -252,7 +277,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
       video.srcObject = stream;
       video.muted = true;
       video.setAttribute("playsinline", "true");
-      await video.play().catch(() => {});
+      try { await video.play(); } catch { if (!stop) setMsg("Camera preview failed. Restart camera."); return; }
       if (stop) return;
 
       if (video.videoWidth && video.videoHeight) setRatio(`${video.videoWidth} / ${video.videoHeight}`);
@@ -269,16 +294,18 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
           detectorRef.current ? "native + ZXing" : "ZXing"
         }`,
       );
-      setHint("Make the barcode fill the yellow strip width, flat & horizontal. 20–30 cm away, no glare on the laminate. The full frame is also checked if needed.");
-      setMsg("Center the barcode inside the yellow box.");
+      setHint("Make the barcode fill the white box width, flat & horizontal. 20–30 cm away, no glare on the laminate. The full frame is also checked if needed.");
+      setMsg("Scanning… center the barcode inside the white box.");
+      setActive(true);
 
       timer = window.setInterval(async () => {
         if (stop || busy.current || video.readyState < 2 || !video.videoWidth) return;
         busy.current = true;
+        setAttempts((n) => n + 1);
         try {
           const text = await decodeStrip(video, video.videoWidth, video.videoHeight);
           if (text && !stop) handleRead(text);
-        } finally {
+        } catch { if (!stop) setMsg("Scanning error. Try restarting the camera."); } finally {
           busy.current = false;
         }
       }, 250);
@@ -288,10 +315,11 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
     return () => {
       stop = true;
       window.clearInterval(timer);
+      window.clearTimeout(greenTimer.current);
       stream?.getTracks().forEach((t) => t.stop());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [cameraVersion]);
 
   async function onFile(file: File | undefined) {
     if (!file) return;
@@ -313,7 +341,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
           const c = drawRegion(img, sw, sh, region, false, normalize);
           if (!c) continue;
           const text = await decodeCanvas(c);
-          if (text) {
+          if (text && cleanBarcodeDisplay(text)) {
             emit(text);
             return;
           }
@@ -360,12 +388,16 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
             right: "3%",
             top: `${STRIP.top * 100}%`,
             height: `${STRIP.height * 100}%`,
-            border: "3px solid #fbbf24",
+            border: `3px solid ${green ? "#22c55e" : "#fff"}`,
+            boxShadow: green ? "0 0 24px #22c55e" : "none",
             borderRadius: 8,
           }}
         />
+        {active && !green && <div className="barcode-sweep" style={{ position: "absolute", left: "5%", right: "5%", top: "50%", height: 2, background: "#fff", pointerEvents: "none" }} />}
+        <div style={{position:"absolute",top:8,left:8,background:green?"#166534":"#111c",color:"white",padding:"4px 8px",borderRadius:6}}>{green ? "Barcode detected" : active ? "● Scanning live" : "Camera starting / stopped"}</div>
       </div>
-      <p style={{ marginTop: 8, fontWeight: 700 }}>{msg}</p>
+      <p role="status" style={{ marginTop: 8, fontWeight: 700 }}>{msg}</p>
+      {active && <p className="muted">Live decoder attempts: {attempts}</p>}
       {hint && <p className="muted">{hint}</p>}
       {info && (
         <p className="muted" style={{ fontSize: "0.75rem" }}>
@@ -373,6 +405,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
         </p>
       )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+        <button type="button" className="btn secondary" onClick={() => setCameraVersion(v => v + 1)}>Restart camera</button>
         <button type="button" className="btn secondary" onClick={() => setMirror((v) => !v)}>
           {mirror ? "Preview: Mirror" : "Preview: Normal"}
         </button>
