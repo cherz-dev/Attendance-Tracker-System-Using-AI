@@ -21,7 +21,7 @@ export async function POST(req:Request){
  const registration=action==="register-options";
  if(registration && keys.length)return NextResponse.json({error:"Already registered. Ask admin to reset."},{status:409});
  if(!registration && !keys.length)return NextResponse.json({error:"Register first"},{status:400});
- const options=registration?await generateRegistrationOptions({rpName:"Hallmark Attendance",rpID,userName:user.email,userID:new TextEncoder().encode(String(user.id)),attestationType:"none",authenticatorSelection:{authenticatorAttachment:"platform",residentKey:"preferred",userVerification:"required"}}):await generateAuthenticationOptions({rpID,userVerification:"required",allowCredentials:keys.map(k=>({id:k.credential_id}))});
+ const options=registration?await generateRegistrationOptions({rpName:"Hallmark Attendance",rpID,userName:user.email,userID:new TextEncoder().encode(String(user.id)),attestationType:"none",authenticatorSelection:{authenticatorAttachment:"platform",residentKey:"preferred",userVerification:"required"}}):await generateAuthenticationOptions({rpID,timeout:45000,userVerification:"required",allowCredentials:keys.map(k=>({id:k.credential_id,transports:["internal"]}))});
  await query("insert into attendance_passkey_challenges(user_id,challenge,purpose,expires_at) values($1,$2,$3,now()+interval '3 minutes') on conflict(user_id) do update set challenge=excluded.challenge,purpose=excluded.purpose,expires_at=excluded.expires_at",[user.id,options.challenge,registration?"register":"authenticate"]);
  return NextResponse.json(options);
  }
