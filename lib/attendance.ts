@@ -1,3 +1,4 @@
+import {notifyTelegram} from "./telegram";
 import { query } from "./db";
 import type { User } from "./auth";
 import { barcodeCandidates } from "./barcode";
@@ -103,6 +104,7 @@ export async function recordScan(raw: string, deviceId: string, user: User) {
     );
   }
 
+  await notifyTelegram("Attendance "+cls.status,roll+" · "+cls.session+(suspicious?" · suspicious scan":""));
   if (cls.status === "late") {
     const body = `Late for the class: ${found.name} (${roll}) at ${clock.label} IST`;
     await query(
@@ -192,6 +194,7 @@ export async function publishAbsentees(
     `insert into outbox (kind, body, day_key, created_by) values ($1, $2, $3, $4)`,
     [kind, body, clock.dayKey, user.email],
   );
+  await notifyTelegram("Absentee report",kind+" · "+lines.length+" absent");
   return { body };
 }
 
