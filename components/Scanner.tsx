@@ -46,7 +46,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
             if(v.readyState>=2&&v.videoWidth){
               const c=document.createElement("canvas");
               const w=Math.round(v.videoWidth*.90),h=Math.round(v.videoHeight*.20);
-              const scale=Math.min(2,1000/w);
+              const scale=Math.max(1,Math.min(3,1600/w));
               c.width=Math.round(w*scale);c.height=Math.round(h*scale);
               const ctx=c.getContext("2d");
               if(!ctx)throw new Error("Canvas unavailable");
@@ -57,10 +57,16 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
               
               setPhase("Reading captured strip…");
               
-              const result=await worker.recognize(c);
+              let result=await worker.recognize(c);
+              if(!/(?:A|4)2(?:4|A)(?:A|4)[I1L](?:D|0|O)[0-9]{2}(?![0-9])/i.test(result.data.text.replace(/\s/g,""))){
+                await worker.setParameters({tessedit_pageseg_mode:PSM.SPARSE_TEXT});
+                try{result=await worker.recognize(c);}finally{await worker.setParameters({tessedit_pageseg_mode:PSM.SINGLE_LINE});}
+              }
               if(stopped)return;
               const raw=result.data.text.toUpperCase().replace(/\s/g,"");
-              const matches=[...new Set(raw.match(/A24AID[0-9]{2}(?![0-9])/g)||[])];
+              // Allow common OCR confusions only in the known class prefix.
+              // Never guess or replace the student's two digits.
+              const matches=[...new Set(Array.from(raw.matchAll(/(?:A|4)2(?:4|A)(?:A|4)[I1L](?:D|0|O)([0-9]{2})(?![0-9])/g),m=>"A24AID"+m[1]))];
               const match=matches.length===1?matches[0]:null;
               setQuality("OCR confidence: "+Math.round(result.data.confidence)+"% · "+(match?"Valid roll found":raw?"Text read, but no valid class roll":"No text recognized"));
               setPhase("Recognition completed");
