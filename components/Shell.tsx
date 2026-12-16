@@ -19,7 +19,7 @@ export function Shell({ name, role, children }: { name: string; role: string; ch
     { href: "/reports", label: "Reports" },
   ];
   links.push({href:"/history",label:"History"});
-  if(role==="student") links.splice(2,3);
+  if(role==="student"){ links.splice(2,3); links.push({href:"/biometric",label:"Biometric"}); }
   if (role === "admin") links.push({ href: "/admin", label: "Admin" });
 
   async function logout() {
