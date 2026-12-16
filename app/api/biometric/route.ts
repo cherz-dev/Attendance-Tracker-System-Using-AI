@@ -1,3 +1,4 @@
+import {notifyTelegram} from "@/lib/telegram";
 import { NextResponse } from "next/server";
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from "@simplewebauthn/server";
 import { getCurrentUser } from "../../../lib/auth";
@@ -35,6 +36,7 @@ export async function POST(req:Request){
  if(!result.verified||!result.registrationInfo)throw new Error("Verification failed");
  const c=result.registrationInfo.credential;
  await query("insert into attendance_passkeys(credential_id,user_id,public_key,counter) values($1,$2,$3,$4)",[c.id,user.id,Buffer.from(c.publicKey).toString("base64url"),c.counter]);
+ await notifyTelegram("Passkey registered",user.roll_no);
  return NextResponse.json({ok:true});
  }
  const key=keys.find(k=>k.credential_id===response?.id);
@@ -44,5 +46,5 @@ export async function POST(req:Request){
  const updated=await query("update attendance_passkeys set counter=$1 where credential_id=$2 and user_id=$3 and counter=$4 returning credential_id",[result.authenticationInfo.newCounter,key.credential_id,user.id,key.counter]);
  if(!updated.length)throw new Error("Credential changed");
  return NextResponse.json(await recordScan(user.roll_no,"passkey:"+key.credential_id,user));
- }catch(e){console.error("Passkey operation failed",e instanceof Error?e.message:"unknown");return NextResponse.json({error:"Biometric operation failed. Check setup or try again."},{status:400});}
+ }catch(e){await notifyTelegram("Biometric error","Verification operation failed");console.error("Passkey operation failed",e instanceof Error?e.message:"unknown");return NextResponse.json({error:"Biometric operation failed. Check setup or try again."},{status:400});}
 }
