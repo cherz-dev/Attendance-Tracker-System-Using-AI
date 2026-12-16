@@ -21,7 +21,7 @@ const FORMATS = ["code_128", "code_39"];
 const ROLL_RE = /^[A-Z]\d{2}[A-Z]{2,5}\d{2,5}$/;
 
 // Same strip is drawn on screen AND cropped for decoding, so they always match.
-const STRIP = { top: 0.36, height: 0.28 };
+const STRIP = { top: 0.25, height: 0.50 };
 const FULL: Region = { x: 0, y: 0, w: 1, h: 1 };
 const BAND: Region = { x: 0.03, y: STRIP.top, w: 0.94, h: STRIP.height };
 
@@ -62,14 +62,14 @@ function drawRegion(
   const w = sw * r.w;
   const h = sh * r.h;
   if (w < 8 || h < 8) return null;
-  // Smooth scaling to ~1600px wide: upscale small webcam frames, downscale huge photos.
-  const scale = Math.min(2, 1600 / w);
+  // Preserve native webcam pixels; avoid interpolating narrow barcode bars.
+  const scale = Math.min(1, 1920 / w);
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(w * scale));
   canvas.height = Math.max(1, Math.round(h * scale));
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return null;
-  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingEnabled = false;
   ctx.imageSmoothingQuality = "high";
   if (flip) {
     ctx.translate(canvas.width, 0);
@@ -189,13 +189,15 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
     return null;
   }
 
-  /** Decode ONLY the yellow strip. Nothing outside it (text, photo, logo) is ever looked at. */
+  /** Prefer the guide region, then try the full frame for a valid roll barcode. */
   async function decodeStrip(source: CanvasImageSource, sw: number, sh: number) {
-    for (const normalize of [false, true]) {
-      const c = drawRegion(source, sw, sh, BAND, false, normalize);
-      if (!c) continue;
-      const text = await decodeCanvas(c);
-      if (text) return text;
+    for (const region of [BAND, FULL]) {
+      for (const normalize of [false, true]) {
+        const c = drawRegion(source, sw, sh, region, false, normalize);
+        if (!c) continue;
+        const text = await decodeCanvas(c);
+        if (text && ROLL_RE.test(text.trim().toUpperCase().replace(/^\*+|\*+$/g, ""))) return text;
+      }
     }
     return null;
   }
@@ -203,10 +205,10 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
   /** A read only counts after the SAME text is seen several times: real barcodes repeat, noise doesn't. */
   const votes = useRef<{ v: string; t: number }[]>([]);
   function handleRead(raw: string) {
-    const v = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
-    if (v.length < 5) return;
+    const v = raw.trim().toUpperCase().replace(/^\*+|\*+$/g, "");
+    if (!ROLL_RE.test(v)) return;
     const now = Date.now();
-    votes.current = votes.current.filter((x) => now - x.t < 2500);
+    votes.current = votes.current.filter((x) => now - x.t < 6000);
     votes.current.push({ v, t: now });
     const n = votes.current.filter((x) => x.v === v).length;
     const need = ROLL_RE.test(v) ? 2 : 3;
@@ -257,7 +259,9 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
 
       detectorRef.current = await makeDetector();
       if (stop) return;
-      await ensureReader();
+      try { await ensureReader(); } catch {
+        if (!detectorRef.current) { setMsg("Barcode decoder failed to load. Reload the page or type the roll."); return; }
+      }
       if (stop) return;
 
       setInfo(
@@ -265,8 +269,8 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
           detectorRef.current ? "native + ZXing" : "ZXing"
         }`,
       );
-      setHint("Make the barcode fill the yellow strip width, flat & horizontal. 20–30 cm away, no glare on the laminate. Only the strip is read.");
-      setMsg("Put ONLY the barcode lines inside the yellow strip.");
+      setHint("Make the barcode fill the yellow strip width, flat & horizontal. 20–30 cm away, no glare on the laminate. The full frame is also checked if needed.");
+      setMsg("Center the barcode inside the yellow box.");
 
       timer = window.setInterval(async () => {
         if (stop || busy.current || video.readyState < 2 || !video.videoWidth) return;
