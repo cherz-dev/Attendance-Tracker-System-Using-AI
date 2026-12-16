@@ -1,0 +1,7 @@
+"use client";
+import {useState} from "react";
+import {useRouter} from "next/navigation";
+export function CorrectionForm({students,day}:{students:{roll_no:string;name:string}[];day:string}){
+ const router=useRouter();const [message,setMessage]=useState("");const [busy,setBusy]=useState(false);
+ return <form className="card stack" onSubmit={async e=>{e.preventDefault();const form=e.currentTarget;setBusy(true);try{const res=await fetch("/api/corrections",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.fromEntries(new FormData(form)))});const data=await res.json();setMessage(res.ok?"Correction saved":data.error);if(res.ok)router.refresh();}catch{setMessage("Network error");}finally{setBusy(false);}}}><h2>Attendance correction</h2><label>Student<select name="roll" required>{students.map(s=><option key={s.roll_no} value={s.roll_no}>{s.name} · {s.roll_no}</option>)}</select></label><label>Date<input name="day" type="date" defaultValue={day} max={day} required/></label><label>Session<select name="session"><option value="morning">Morning</option><option value="after_break">After break</option></select></label><label>Status<select name="status"><option>present</option><option>late</option><option>absent</option></select></label><label>Reason<input name="reason" minLength={3} maxLength={500} required/></label><button className="btn" disabled={busy||!students.length}>Save correction</button><p role="status">{message}</p></form>;
+}
