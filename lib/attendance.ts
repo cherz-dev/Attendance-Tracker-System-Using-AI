@@ -65,7 +65,7 @@ export async function recordScan(raw: string, deviceId: string, user: User) {
   const dup = await query<{ id: number }>(
     `select id from scans
      where roll_no = $1 and day_key = $2 and session = $3
-       and scanned_at > now() - interval '2 minutes' limit 1`,
+       limit 1`,
     [roll, clock.dayKey, cls.session],
   );
   if (dup[0]) {
@@ -135,7 +135,7 @@ export async function todayBoard() {
     status: string;
     suspicious: boolean;
   }>(
-    `select id, roll_no, session, status, suspicious from scans where day_key = $1 order by scanned_at desc`,
+    `select id, roll_no, session, status, suspicious from scans where day_key = $1 order by scanned_at desc,id desc`,
     [clock.dayKey],
   );
 
@@ -144,11 +144,10 @@ export async function todayBoard() {
     const morning = mine.find((x) => x.session === "morning");
     const after = mine.find((x) => x.session === "after_break");
     let overall = "not_yet";
-    if (morning) overall = morning.status === "late" ? "late" : "present";
+    if (morning) overall = morning.status;
     else if (clock.minutes >= 9 * 60 + 30) overall = "absent";
     let afterStatus = "not_yet";
-    if (clock.minutes < 11 * 60 + 25) afterStatus = "not_yet";
-    else if (after) afterStatus = after.status === "late" ? "late" : "present";
+    if (after) afterStatus = after.status;
     else if (clock.minutes >= 11 * 60 + 40) afterStatus = "after_break_absent";
     return {
       rollNo: s.roll_no,
@@ -164,7 +163,8 @@ export async function todayBoard() {
     [clock.dayKey],
   );
 
-  return { dayKey: clock.dayKey, label: clock.label, rows, messages };
+  const activity=await query<{id:number;roll_no:string;name:string;status:string;session:string;scanned_at:string;edited_by:string|null}>(`select s.id,s.roll_no,st.name,s.status,s.session,s.scanned_at::text,s.edited_by from scans s join students st on st.roll_no=s.roll_no where s.day_key=$1 order by s.scanned_at desc,s.id desc limit 15`,[clock.dayKey]);
+  return { dayKey: clock.dayKey, label: clock.label, rows, messages, activity };
 }
 
 export async function publishAbsentees(
@@ -175,14 +175,14 @@ export async function publishAbsentees(
   const students = await query<{ roll_no: string; name: string }>(
     `select roll_no, name from students where active = true order by roll_no`,
   );
-  const scans = await query<{ roll_no: string; session: string }>(
-    `select roll_no, session from scans where day_key = $1`,
+  const scans = await query<{ roll_no: string; session: string; status:string }>(
+    `select distinct on (roll_no,session) roll_no, session,status from scans where day_key = $1 order by roll_no,session,scanned_at desc,id desc`,
     [clock.dayKey],
   );
   const session = kind === "morning" ? "morning" : "after_break";
   const lines: string[] = [];
   for (const s of students) {
-    if (!scans.some((x) => x.roll_no === s.roll_no && x.session === session)) {
+    if (!scans.some((x) => x.roll_no === s.roll_no && x.session === session && x.status !== "absent")) {
       lines.push(`${s.name} (${s.roll_no})`);
     }
   }
