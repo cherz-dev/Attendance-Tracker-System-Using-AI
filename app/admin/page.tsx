@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { Shell } from "@/components/Shell";
 import { WhatsAppDesk } from "@/components/WhatsAppDesk";
+import { StudentRequests } from "@/components/StudentRequests";
 import { AdminDesk } from "@/components/AdminDesk";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +14,7 @@ export default async function AdminPage() {
   return (
     <Shell name={user.name} role={user.role}>
       <WhatsAppDesk />
+      <StudentRequests />
       <AdminDesk />
     </Shell>
   );
