@@ -60,6 +60,7 @@ export function ScanClient() {
     } finally {
       busyRef.current = false;
       setBusy(false);
+      setRoll("");
     }
   }, []);
 
@@ -68,12 +69,12 @@ export function ScanClient() {
       <section>
         <h1 style={{ marginTop: 0 }}>Scan ID</h1>
         <p className="muted">
-          Show your college ID barcode. Only the class roll number is accepted.
+          Show the printed roll number below your college ID barcode. Only the class roll number is accepted.
         </p>
-        <Scanner onCode={(code) => void submit(code)} />
+        <Scanner onCode={submit} />
         {decoded && (
           <div className="card" style={{ marginTop: 12 }}>
-            <div className="muted">Decoded barcode</div>
+            <div className="muted">Last scanned roll number</div>
             <div style={{ fontSize: "1.4rem", fontWeight: 800, letterSpacing: "0.04em" }}>
               {decoded}
             </div>
