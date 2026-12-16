@@ -1,0 +1,14 @@
+{
+  "name": "attendance-whatsapp-bridge",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node index.mjs"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.21",
+    "pg": "^8.13.0",
+    "qrcode": "^1.5.4",
+    "pino": "^9.0.0"
+  }
+}
