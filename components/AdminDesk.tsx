@@ -92,6 +92,10 @@ export function AdminDesk() {
 
       <section className="stack">
         <h2 style={{ margin: 0 }}>Members</h2>
+        <form className="card stack" onSubmit={async e=>{e.preventDefault();const form=e.currentTarget;const fd=new FormData(form);try{const res=await fetch("/api/admin/student-account",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({rollNo:fd.get("roll"),email:fd.get("email"),password:fd.get("password")})});const data=await res.json();setMsg(res.ok?"Student account created.":data.error);if(res.ok){form.reset();await load();}}catch{setMsg("Account creation failed");}}}>
+          <h3>Create student account</h3><select name="roll" required defaultValue=""><option value="" disabled>Select student</option>{students.filter(s=>!users.some(u=>u.role==="student"&&u.roll_no===s.roll_no)).map(s=><option key={s.id} value={s.roll_no}>{s.roll_no} · {s.name}</option>)}</select>
+          <input name="email" type="email" placeholder="Student email" required/><input name="password" type="password" minLength={10} maxLength={72} placeholder="Initial password (10+ characters)" required/><button className="btn" type="submit">Create student account</button>
+        </form>
         {users.map((u) => (
           <form
             key={u.id}
