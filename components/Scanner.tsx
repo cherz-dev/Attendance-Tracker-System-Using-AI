@@ -10,12 +10,13 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
   const [ready,setReady] = useState(false);
   const [green,setGreen] = useState(false);
   const [count,setCount] = useState(0);
+  const [quality,setQuality] = useState("");
   const [version,setVersion] = useState(0);
   const [ratio,setRatio] = useState("4 / 3");
   const last = useRef({roll:"",time:0});
   useEffect(()=>{
     let stopped=false, stream:MediaStream|undefined, worker:Worker|undefined, timer=0;
-    let previous="", votes=0;
+    
     setReady(false); setGreen(false); setCount(0);
     async function start(){
       try {
@@ -32,7 +33,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
         const {createWorker,PSM}=await import("tesseract.js");
         worker=await createWorker("eng");
         if(stopped){await worker.terminate();return;}
-        await worker.setParameters({tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789*",tessedit_pageseg_mode:PSM.SINGLE_LINE});
+        await worker.setParameters({tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789* ",tessedit_pageseg_mode:PSM.SINGLE_LINE});
         if(stopped)return;
         setReady(true);setStatus("Scanning printed roll number…");
         async function scan(){
@@ -41,27 +42,28 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
             if(v.readyState>=2&&v.videoWidth){
               const c=document.createElement("canvas");
               const w=Math.round(v.videoWidth*.90),h=Math.round(v.videoHeight*.20);
-              const scale=Math.max(1,Math.min(3,1200/w));
+              const scale=Math.max(1,Math.min(4,1600/w));
               c.width=Math.round(w*scale);c.height=Math.round(h*scale);
               const ctx=c.getContext("2d");
               if(!ctx)throw new Error("Canvas unavailable");
-              ctx.filter="grayscale(1) contrast(1.6)";
+              ctx.filter="grayscale(1) contrast(1.25)";
               ctx.drawImage(v,Math.round(v.videoWidth*.05),Math.round(v.videoHeight*.40),w,h,0,0,c.width,c.height);
               const result=await worker.recognize(c);
               if(stopped)return;
               setCount(n=>n+1);
               const raw=result.data.text.toUpperCase().replace(/\s/g,"");
-              const match=raw.match(/^\*?(A24AID[0-9]{2})\*?$/);
+              const matches=[...new Set(raw.match(/A24AID[0-9]{2}(?![0-9])/g)||[])];
+              const match=matches.length===1?matches[0]:null;
+              setQuality("OCR confidence: "+Math.round(result.data.confidence)+"% · "+(match?"Valid roll found":"No valid class roll"));
               if(match){
-                const roll=match[1];
-                votes=previous===roll?votes+1:1;previous=roll;
-                if(votes>=2){
+                const roll=match;
+                {
                   setGreen(true);setStatus(roll);
                   if(last.current.roll!==roll||Date.now()-last.current.time>15000){
                     last.current={roll,time:Date.now()};callback.current(roll);
                   }
                 }
-              }else{previous="";votes=0;setGreen(false);setStatus("Scanning printed roll number…");}
+              }else{setGreen(false);setStatus("Scanning printed roll number…");}
             }
           }catch{if(!stopped)setStatus("Text recognition failed. Restart camera.");}
           if(!stopped)timer=window.setTimeout(()=>void scan(),250);
@@ -80,6 +82,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>void}) {
     </div>
     <p role="status" style={{fontWeight:800,color:green?"#166534":undefined}}>{status}</p>
     <p className="muted">Place only the printed roll number below the barcode inside the white box. OCR attempts: {count}</p>
+    <p className="muted">{quality}</p>
     <button type="button" className="btn secondary" onClick={()=>setVersion(n=>n+1)}>Restart camera</button>
   </div>;
 }
