@@ -25,11 +25,12 @@ export function ScanClient() {
   const submit = useCallback(async (raw: string) => {
     const value = cleanBarcodeDisplay(raw);
     if (!value) { setFlash("Invalid roll. Expected A24AID followed by the student number."); return; }
-    setDecoded(value);
     if (busyRef.current) return;
+    setDecoded(value);
+    setRoll(value);
     busyRef.current = true;
     setBusy(true);
-    setFlash(`Looking up ${value}…`);
+    setFlash("Checking attendance…");
     try {
       const res = await fetch("/api/scan", {
         method: "POST",
@@ -42,20 +43,20 @@ export function ScanClient() {
       } else if (data.error) {
         setFlash(
           data.error.includes("No active student")
-            ? `Barcode text is "${value}". No student saved with that roll — add it under People.`
-            : data.error,
+            ? "Student not found. Add this roll under People."
+            : "Attendance could not be saved. Check student record and server.",
         );
       } else if (data.duplicate) {
         setFlash(`${data.name} already scanned this session.`);
       } else if (data.ok === false) {
-        setFlash(`Barcode text is "${value}". Add this roll under People first.`);
+        setFlash("Student not found. Add this roll under People first.");
       } else {
         setFlash(
-          `${data.name} (${data.roll}) · ${String(data.session).replace("_", " ")} · ${data.status}${data.suspicious ? " · SUSPICIOUS same device" : ""} · ${data.time}`,
+          `Attendance saved · ${data.status}${data.suspicious ? " · Suspicious device" : ""}`,
         );
       }
     } catch {
-      setFlash(`Read "${value}" but the server did not answer. Check internet / login.`);
+      setFlash("Server did not answer. Check internet / login.");
     } finally {
       busyRef.current = false;
       setBusy(false);
