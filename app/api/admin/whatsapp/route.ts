@@ -10,4 +10,4 @@ async function proxy(path:string,body?:unknown){
  }catch{return NextResponse.json({error:"WhatsApp service unavailable"},{status:503});}
 }
 export async function GET(){try{await requireUser(["admin"]);}catch{return NextResponse.json({error:"Forbidden"},{status:403});}return proxy("/api/status");}
-export async function POST(req:Request){try{await requireUser(["admin"]);}catch{return NextResponse.json({error:"Forbidden"},{status:403});}if(req.headers.get("origin")!==new URL(req.url).origin)return NextResponse.json({error:"Invalid origin"},{status:403});const {phone,message}=await req.json();return proxy("/api/send",{phone,message});}
+export async function POST(req:Request){try{await requireUser(["admin"]);}catch{return NextResponse.json({error:"Forbidden"},{status:403});}if(req.headers.get("origin")!==new URL(req.url).origin)return NextResponse.json({error:"Invalid origin"},{status:403});const {phone,message,action}=await req.json();if(action==="restart")return proxy("/api/restart",{});return proxy("/api/send",{phone,message});}
