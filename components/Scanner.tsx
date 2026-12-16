@@ -83,10 +83,10 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               if(!laptop&&edges<5){setStatus("Show printed roll number");return;}
               if(!laptop&&modeRef.current==="capture"&&!stable&&frame===0){frame++;return;}
               const c=document.createElement("canvas");
-              const regions=laptop?[[0,0,1,1],[.15,.25,.70,.50],[0,.45,.80,.55],[.25,.35,.50,.35],[0,.25,1,.75],[.35,.35,.65,.65]]:[[0,.45,.80,.55],[0,0,1,1],[.15,.20,.70,.65],[0,.25,1,.75],[0,.15,.65,.60],[.35,.35,.65,.65]];
+              const regions=laptop?[[0,.45,.80,.55],[.15,.25,.70,.50],[0,0,1,1],[.25,.35,.50,.35],[0,.25,1,.75],[.35,.35,.65,.65]]:[[0,.45,.80,.55],[0,0,1,1],[.15,.20,.70,.65],[0,.25,1,.75],[0,.15,.65,.60],[.35,.35,.65,.65]];
               const [rx,ry,rw,rh]=method==="barcode"?[0,0,1,1]:regions[frame%regions.length];frame++;
               const w=Math.round(v.videoWidth*rw),h=Math.round(v.videoHeight*rh);
-              const scale=Math.min(laptop?4:3,Math.max(1, (rw===1?1800:1400)/w));
+              const scale=laptop&&method==="ocr"?Math.min(2.5,1200/w,800/h):Math.min(3,Math.max(1,(rw===1?1800:1400)/w));
               c.width=Math.round(w*scale);c.height=Math.round(h*scale);
               const ctx=c.getContext("2d");
               if(!ctx)throw new Error("Canvas unavailable");
@@ -96,7 +96,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               ctx.drawImage(v,Math.round(v.videoWidth*rx),Math.round(v.videoHeight*ry),w,h,0,0,c.width,c.height);
               
               
-              if(laptop&&method==="ocr"){const im=ctx.getImageData(0,0,c.width,c.height);const src=new Uint8ClampedArray(im.data);const stride=c.width*4;for(let y=1;y<c.height-1;y++)for(let x=1;x<c.width-1;x++){const i=y*stride+x*4;const p=Math.max(0,Math.min(255,3*src[i]-.5*(src[i-4]+src[i+4]+src[i-stride]+src[i+stride])));im.data[i]=im.data[i+1]=im.data[i+2]=p;}ctx.putImageData(im,0,0);}
+              if(laptop&&method==="ocr"&&misses%3===2){const im=ctx.getImageData(0,0,c.width,c.height);const src=new Uint8ClampedArray(im.data);const stride=c.width*4;for(let y=1;y<c.height-1;y++)for(let x=1;x<c.width-1;x++){const i=y*stride+x*4;const p=Math.max(0,Math.min(255,3*src[i]-.5*(src[i-4]+src[i+4]+src[i-stride]+src[i+stride])));im.data[i]=im.data[i+1]=im.data[i+2]=p;}ctx.putImageData(im,0,0);}
               setPhase("Reading captured strip…");
               
               const extract=(value:string)=>{
@@ -108,7 +108,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               if(stopped)return;
               let matches=extract(result.data.text);
               // Retry difficult frames with adaptive local thresholding.
-              if(matches.length===0&&worker){
+              if(matches.length===0&&worker&&(!laptop||misses%3===2)){
                 const im=ctx.getImageData(0,0,c.width,c.height);
                 const W=c.width,H=c.height,stride=W+1;
                 const integral=new Float64Array(stride*(H+1));
@@ -132,7 +132,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
               if(match){
                 const roll=match;
                 misses=0;
-                if(laptop&&method==="ocr"){if(candidate===roll)confirmations++;else{candidate=roll;confirmations=1;}if(confirmations<2){setStatus("Confirming "+roll+" · hold card steady");return;}}
+                if(laptop&&method==="ocr"){if(candidate===roll)confirmations++;else{candidate=roll;confirmations=1;}const exact=new RegExp("(?:^|[^A-Z0-9])\\*?"+roll+"\\*?(?:$|[^A-Z0-9])").test(result.data.text.toUpperCase());if(confirmations<2&&!(exact&&result.data.confidence>=85)){setStatus("Confirming "+roll+" · hold card steady");return;}}
                 {
                   setGreen(true);setStatus(roll);
                   if(last.current!==roll){
@@ -147,7 +147,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
                 setStatus("Searching printed roll · adaptive focus");}
             }
           }catch(e){if(!stopped){setStatus("Text recognition failed. Restart camera.");setPhase(e instanceof Error?e.message:"OCR error");}}
-          finally{busy=false;if(!stopped){setManual(false);timer=window.setTimeout(()=>void scan(),laptop?180:60);}}
+          finally{busy=false;if(!stopped){setManual(false);timer=window.setTimeout(()=>void scan(),laptop?80:60);}}
           
         }
         
