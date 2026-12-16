@@ -1,16 +1,19 @@
 "use client";
-import {useEffect,useState} from "react";
-import {startRegistration,startAuthentication} from "@simplewebauthn/browser";
+import {useEffect,useState,useRef} from "react";
+import {startRegistration,startAuthentication,WebAuthnAbortService} from "@simplewebauthn/browser";
 import {useRouter} from "next/navigation";
+type Options=Parameters<typeof startAuthentication>[0]["optionsJSON"];
 export function BiometricAttendance(){
- const [registered,setRegistered]=useState<boolean|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
- const router=useRouter();
- async function api(action:string,response?:unknown){const r=await fetch("/api/biometric",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,response})});const data=await r.json();if(!r.ok||data.error)throw new Error(data.error||"Request failed");return data;}
- useEffect(()=>{api("status").then(d=>setRegistered(d.registered)).catch(e=>setMessage(e.message));},[]);
- async function run(){setBusy(true);setMessage("");try{
+ const [registered,setRegistered]=useState<boolean|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[stage,setStage]=useState(""),[options,setOptions]=useState<Options|null>(null),[fallback,setFallback]=useState(false);
+ const lock=useRef(false);const router=useRouter();
+ async function api(action:string,response?:unknown){const r=await fetch("/api/biometric",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,response}),signal:AbortSignal.timeout(20000)});const data=await r.json();if(!r.ok||data.error)throw new Error(data.error||"Request failed");return data;}
+ async function prepare(){setOptions(null);setStage("Preparing secure verification…");try{const o=await api("authenticate-options");setOptions(o);setStage("");}catch(e){setStage("");setMessage(e instanceof Error?e.message:"Could not prepare verification");}}
+ useEffect(()=>{api("status").then(d=>{setRegistered(d.registered);if(d.registered)void prepare();}).catch(e=>setMessage(e.message));},[]);
+ async function run(){if(lock.current)return;lock.current=true;setBusy(true);setMessage("");let timer:ReturnType<typeof setTimeout>|undefined;try{
  if(!window.PublicKeyCredential)throw new Error("This browser does not support passkeys");
- if(!registered){const optionsJSON=await api("register-options");const response=await startRegistration({optionsJSON});await api("register-verify",response);setRegistered(true);setMessage("Passkey registered. You can now mark attendance.");}
- else{const optionsJSON=await api("authenticate-options");const response=await startAuthentication({optionsJSON});const result=await api("authenticate-verify",response);setMessage(result.duplicate?"Attendance already marked for this session.":result.name+" · "+result.status+" · "+result.time+" IST");router.refresh();}
- }catch(e){setMessage(e instanceof Error?e.message:"Verification failed");}finally{setBusy(false);}}
- return <section className="card"><h2>Mobile Biometric Attendance</h2><p>Use your device fingerprint, face unlock or PIN. No fingerprint data is stored by Hallmark.</p><button className="btn" disabled={busy||registered===null} onClick={()=>void run()}>{busy?"Verifying…":registered?"Verify and mark attendance":"Register passkey"}</button><p role="status">{message}</p><p className="muted">Use only your own student account and device. Registration does not mark attendance.</p></section>;
+ if(!registered){setStage("Preparing registration…");const optionsJSON=await api("register-options");setStage("Waiting for device unlock…");timer=setTimeout(()=>WebAuthnAbortService.cancelCeremony(),50000);const response=await startRegistration({optionsJSON});clearTimeout(timer);await api("register-verify",response);setRegistered(true);setMessage("Passkey registered. You can now mark attendance.");await prepare();}
+ else if(!options){await prepare();setMessage("Ready. Tap Verify again to open device authentication.");}
+ else{setStage("Waiting for fingerprint, face or device PIN…");timer=setTimeout(()=>WebAuthnAbortService.cancelCeremony(),50000);const selected=fallback?{...options,allowCredentials:options.allowCredentials?.map(({id,type})=>({id,type}))}:options;const response=await startAuthentication({optionsJSON:selected});clearTimeout(timer);setStage("Checking attendance with server…");const result=await api("authenticate-verify",response);setMessage(result.duplicate?"Attendance already marked for this session.":result.name+" · "+result.status+" · "+result.time+" IST");router.refresh();await prepare();}
+ }catch(e){setOptions(null);setMessage(e instanceof Error?e.message+" — Retry verification or use the compatibility option.":"Verification failed");}finally{if(timer)clearTimeout(timer);setStage("");setBusy(false);lock.current=false;}}
+ return <section className="card stack"><h2>Mobile Biometric Attendance</h2><p>Use your device fingerprint, face unlock or PIN. No fingerprint data is stored by Hallmark.</p><button className="btn" disabled={busy||registered===null||!!stage} onClick={()=>void run()}>{stage|| (busy?"Verifying…":registered?(options?"Verify and mark attendance":"Prepare verification / Retry"):"Register passkey")}</button>{busy&&<button className="btn secondary" onClick={()=>WebAuthnAbortService.cancelCeremony()}>Cancel device prompt</button>}{registered&&<label><input type="checkbox" checked={fallback} disabled={busy} onChange={e=>setFallback(e.target.checked)}/> Compatibility mode (if device prompt does not open)</label>}<p role="status">{message}</p><p className="muted">Use your original browser and device. Registration does not mark attendance.</p></section>;
 }
