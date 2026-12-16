@@ -21,7 +21,7 @@ const FORMATS = ["code_128", "code_39"];
 
 
 // Same strip is drawn on screen AND cropped for decoding, so they always match.
-const STRIP = { top: 0.25, height: 0.50 };
+const STRIP = { top: 0.38, height: 0.24 };
 const FULL: Region = { x: 0, y: 0, w: 1, h: 1 };
 const BAND: Region = { x: 0.03, y: STRIP.top, w: 0.94, h: STRIP.height };
 
@@ -219,7 +219,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
 
   async function decodeSnapshot(source: HTMLCanvasElement) {
     const sw = source.width, sh = source.height;
-    const regions = [BAND, FULL, { x: 0.02, y: 0.55, w: 0.96, h: 0.43 }];
+    const regions = [BAND];
     for (const region of regions) {
       for (const normalize of [false, true]) {
         const canvas = drawRegion(source, sw, sh, region, false, normalize);
@@ -298,7 +298,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
           detectorRef.current ? "native + ZXing" : "ZXing"
         }`,
       );
-      setHint("Make the barcode fill the white box width, flat & horizontal. 20–30 cm away, no glare on the laminate. The full frame is also checked if needed.");
+      setHint("Place ONLY the black barcode bars inside the white box, including blank space at both ends. Keep the card horizontal and steady.");
       setMsg("Scanning… center the barcode inside the white box.");
       setActive(true);
 
@@ -334,7 +334,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
         }
       }
       captureNow.current = () => { void capture(true); };
-      timer = window.setInterval(() => { void capture(); }, 700);
+      timer = window.setInterval(() => { void capture(); }, 350);
       void capture();
     }
 
@@ -364,15 +364,11 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
         const still = drawRegion(img, sw, sh, FULL, false, false);
         if (still) {
           setSnapshot(still.toDataURL("image/jpeg", 0.8));
-          const roll = await decodeSnapshot(still);
+          const roll = await decodeCanvas(still);
           if (roll) { emit(roll); return; }
         }
       }
-      const regions: Region[] = [
-        FULL,
-        { x: 0.02, y: 0.55, w: 0.96, h: 0.4 },
-        { x: 0.02, y: 0.35, w: 0.96, h: 0.35 },
-      ];
+      const regions: Region[] = [{ x: 0.02, y: 0.55, w: 0.96, h: 0.4 }, BAND, FULL];
       for (const region of regions) {
         for (const normalize of [false, true]) {
           const c = drawRegion(img, sw, sh, region, false, normalize);
