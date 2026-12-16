@@ -17,8 +17,8 @@ export async function GET(req: Request) {
       [from, to],
     );
     const scans = await query<{ roll_no: string; day_key: string; session: string; status: string; suspicious: boolean }>(
-      `select roll_no, day_key, session, status, suspicious
-       from scans where day_key >= $1 and day_key <= $2`,
+      `select distinct on (roll_no,day_key,session) roll_no, day_key, session, status, suspicious
+       from scans where day_key >= $1 and day_key <= $2 order by roll_no,day_key,session,scanned_at desc,id desc`,
       [from, to],
     );
 
@@ -26,8 +26,7 @@ export async function GET(req: Request) {
       const mine = scans.filter((x) => x.roll_no === s.roll_no && x.session === "morning");
       const present = mine.filter((x) => x.status === "present").length;
       const late = mine.filter((x) => x.status === "late").length;
-      const marked = new Set(mine.map((x) => x.day_key)).size;
-      const absent = Math.max(0, days.length - marked);
+      const absent = Math.max(0, days.length - present - late);
       const pct = days.length === 0 ? 100 : Math.round(((present + late) / days.length) * 100);
       return {
         rollNo: s.roll_no,
@@ -44,7 +43,7 @@ export async function GET(req: Request) {
     });
 
     const byDay = days.map((d) => {
-      const morning = scans.filter((x) => x.day_key === d.day_key && x.session === "morning");
+      const morning = scans.filter((x) => x.day_key === d.day_key && x.session === "morning" && x.status !== "absent" && students.some(s=>s.roll_no===x.roll_no));
       return {
         day: d.day_key,
         present: morning.filter((x) => x.status === "present").length,
