@@ -1,13 +1,6 @@
-import { NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth";
+import {NextResponse} from "next/server";
+import {requireUser} from "@/lib/auth";
+import {query} from "@/lib/db";
 export const dynamic="force-dynamic";
-async function proxy(path:string,body?:unknown){
- const url=process.env.WHATSAPP_SERVICE_URL, key=process.env.WHATSAPP_SERVICE_API_KEY;
- if(!url||!key)return NextResponse.json({error:"WhatsApp service not configured"},{status:503});
- try{
- const r=await fetch(url.replace(/\/$/,"")+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined,cache:"no-store",signal:AbortSignal.timeout(25000)});
- return NextResponse.json(await r.json(),{status:r.status,headers:{"Cache-Control":"no-store"}});
- }catch{return NextResponse.json({error:"WhatsApp service unavailable"},{status:503});}
-}
-export async function GET(){try{await requireUser(["admin"]);}catch{return NextResponse.json({error:"Forbidden"},{status:403});}return proxy("/api/status");}
-export async function POST(req:Request){try{await requireUser(["admin"]);}catch{return NextResponse.json({error:"Forbidden"},{status:403});}if(req.headers.get("origin")!==new URL(req.url).origin)return NextResponse.json({error:"Invalid origin"},{status:403});const {phone,message,action}=await req.json();if(action==="restart")return proxy("/api/restart",{});return proxy("/api/send",{phone,message});}
+export async function GET(){try{await requireUser(["admin"]);}catch{return NextResponse.json({error:"Forbidden"},{status:403});}try{const [s]=await query("select case when updated_at<now()-interval '30 seconds' then 'offline' else status end as status,case when updated_at>=now()-interval '30 seconds' then qr end as qr,case when updated_at>=now()-interval '30 seconds' then account end as account from wa_bridge where id=1");return NextResponse.json(s||{status:"offline"},{headers:{"Cache-Control":"no-store"}});}catch{return NextResponse.json({error:"Run WhatsApp migration first"},{status:503});}}
+export async function POST(req:Request){try{await requireUser(["admin"]);}catch{return NextResponse.json({error:"Forbidden"},{status:403});}if(req.headers.get("origin")!==new URL(req.url).origin)return NextResponse.json({error:"Invalid origin"},{status:403});try{const b=await req.json();if(b.action==="restart"){await query("update wa_bridge set restart_requested=true where id=1");return NextResponse.json({ok:true});}const phone=String(b.phone||"").trim().replace(/^\+/,""),message=String(b.message||"").trim();if(!/^[1-9][0-9]{7,14}$/.test(phone)||!message||message.length>2000)return NextResponse.json({error:"Enter international phone number and valid message"},{status:400});const jobs=await query("insert into wa_jobs(phone,message) select $1,$2 where exists(select 1 from wa_bridge where id=1 and status='ready' and updated_at>now()-interval '30 seconds') returning id",[phone,message]);if(!jobs.length)return NextResponse.json({error:"WhatsApp offline"},{status:503});return NextResponse.json({ok:true,queued:true});}catch{return NextResponse.json({error:"WhatsApp request failed"},{status:503});}}
