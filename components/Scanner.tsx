@@ -124,6 +124,9 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
   const [snapshot, setSnapshot] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
   const captureNow = useRef<() => void>(() => {});
+  const mobileCapture = useRef<HTMLInputElement>(null);
+  const [mobile, setMobile] = useState(false);
+  useEffect(() => { setMobile(/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent))); }, []);
   const [green, setGreen] = useState(false);
   const greenTimer = useRef(0);
   const [cameraVersion, setCameraVersion] = useState(0);
@@ -353,9 +356,18 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
     img.src = url;
     try {
       await img.decode();
+      setMsg("Decoding captured photo…");
       if (!detectorRef.current) detectorRef.current = await makeDetector();
       const sw = img.naturalWidth;
       const sh = img.naturalHeight;
+      if (mobile) {
+        const still = drawRegion(img, sw, sh, FULL, false, false);
+        if (still) {
+          setSnapshot(still.toDataURL("image/jpeg", 0.8));
+          const roll = await decodeSnapshot(still);
+          if (roll) { emit(roll); return; }
+        }
+      }
       const regions: Region[] = [
         FULL,
         { x: 0.02, y: 0.55, w: 0.96, h: 0.4 },
@@ -431,6 +443,7 @@ export function Scanner({ onCode }: { onCode: (code: string) => void }) {
         </p>
       )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+        {mobile && <><button type="button" className="btn" style={{width:"100%"}} onClick={() => mobileCapture.current?.click()}>Take ID photo &amp; decode</button><input ref={mobileCapture} type="file" accept="image/*" capture="environment" hidden onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; void onFile(file); }} /></>}
         <button type="button" className="btn" disabled={!active || processing} onClick={() => captureNow.current()}>Capture &amp; decode</button>
         <button type="button" className="btn secondary" onClick={() => setCameraVersion(v => v + 1)}>Restart camera</button>
         <button type="button" className="btn secondary" onClick={() => setMirror((v) => !v)}>
