@@ -5,9 +5,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
 export function Shell({ name, role, children }: { name: string; role: string; children: React.ReactNode }) {
-  const [clock,setClock]=useState("");
+
   const [dark,setDark]=useState(false);
-  useEffect(()=>{const saved=localStorage.getItem("hallmark-theme");setDark(saved?saved==="dark":window.matchMedia("(prefers-color-scheme: dark)").matches);const tick=()=>setClock(new Date().toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:true}));tick();const id=setInterval(tick,1000);return()=>clearInterval(id);},[]);
+  useEffect(()=>{const saved=localStorage.getItem("hallmark-theme");setDark(saved?saved==="dark":window.matchMedia("(prefers-color-scheme: dark)").matches);},[]);
   useEffect(()=>{document.documentElement.dataset.theme=dark?"dark":"light";},[dark]);
   const path = usePathname();
   const router = useRouter();
@@ -31,16 +31,13 @@ export function Shell({ name, role, children }: { name: string; role: string; ch
   return (
     <div>
       <header className="app">
-        <div style={{ marginRight: "auto" }}>
-          <strong>Hallmark</strong>
-          <div className="muted">Class attendance · {role}</div>
-        </div>
+        <div className="brand-mark" style={{ marginRight: "auto" }}><span className="brand-symbol" aria-hidden="true">H</span><div className="brand-copy"><strong>HALLMARK AI</strong><div className="muted">Attendance workspace · {role}</div></div></div>
         <nav>
           {links.map((l) => (
             <Link key={l.href} href={l.href} className={path === l.href ? "active" : ""}>{l.label}</Link>
           ))}
         </nav>
-        <span className="site-clock">{clock || "Loading clock"} <small>IST</small></span>
+        <LiveClock />
         <button className="btn secondary" type="button" aria-label="Toggle dark mode" onClick={()=>{localStorage.setItem("hallmark-theme",dark?"light":"dark");setDark(!dark);}}>{dark?"☀ Light":"☾ Dark"}</button>
         <span className="muted">{name}</span>
         <button className="btn secondary" type="button" onClick={() => void logout()}>Logout</button>
@@ -48,4 +45,14 @@ export function Shell({ name, role, children }: { name: string; role: string; ch
       <main className="shell">{children}</main>
     </div>
   );
+}
+
+function LiveClock(){
+ const [now,setNow]=useState<Date|null>(null);
+ useEffect(()=>{const tick=()=>setNow(new Date());tick();const id=setInterval(tick,1000);return()=>clearInterval(id);},[]);
+ const parts=now?new Intl.DateTimeFormat("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:true}).formatToParts(now):[];
+ const time=parts.filter(p=>p.type!=="dayPeriod").map(p=>p.value).join("").trim()||"--:--:--";
+ const period=parts.find(p=>p.type==="dayPeriod")?.value.toUpperCase()||"";
+ const date=now?now.toLocaleDateString("en-IN",{timeZone:"Asia/Kolkata",weekday:"short",day:"numeric",month:"short",year:"numeric"}):"India Standard Time";
+ return <div className="site-clock"><span className="clock-dot" aria-hidden="true"/><div><div className="clock-time">{time}<small>{period} · IST</small></div><span className="clock-date">{date}</span></div></div>;
 }
