@@ -1,3 +1,4 @@
+import {getTelegramConfig} from "@/lib/telegram-config";
 import {NextResponse} from "next/server";
 import {timingSafeEqual} from "node:crypto";
 import {query} from "@/lib/db";
@@ -6,9 +7,9 @@ import {commands,telegramCall} from "@/lib/telegram-control";
 export const runtime="nodejs";
 export const maxDuration=30;
 export async function POST(req:Request){
- const secret=process.env.TELEGRAM_WEBHOOK_SECRET||"",provided=req.headers.get("x-telegram-bot-api-secret-token")||"";
+ const config=await getTelegramConfig();const secret=config.secret,provided=req.headers.get("x-telegram-bot-api-secret-token")||"";
  if(!secret||Buffer.byteLength(secret)!==Buffer.byteLength(provided)||!timingSafeEqual(Buffer.from(secret),Buffer.from(provided)))return new NextResponse(null,{status:403});
- const u=await req.json(),m=u.message,chat=process.env.TELEGRAM_CHAT_ID;
+ const u=await req.json(),m=u.message,chat=config.admin;
  if(!chat||!m||m.chat?.type!=="private"||String(m.chat.id)!==chat||String(m.from?.id)!==chat||typeof m.text!=="string")return NextResponse.json({ok:true});
  const [raw,...args]=m.text.trim().split(/\s+/),cmd=raw.split("@")[0].toLowerCase();
  if(!cmd.startsWith("/"))return NextResponse.json({ok:true});
