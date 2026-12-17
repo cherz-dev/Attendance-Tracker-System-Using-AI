@@ -1,0 +1,3 @@
+"use client";
+import {useState} from "react";
+export function TelegramDesk(){const [busy,setBusy]=useState(false),[msg,setMsg]=useState("");return <section className="card stack"><h2>Telegram Command Centre</h2><p>Activate private admin commands and webhook after configuring Vercel environment variables.</p><button className="btn" disabled={busy} onClick={async()=>{setBusy(true);try{const r=await fetch("/api/admin/telegram",{method:"POST"});const d=await r.json();setMsg(r.ok?"Telegram activated. Open your bot and use /help.":d.error);}catch{setMsg("Connection failed");}finally{setBusy(false);}}}>{busy?"Activating…":"Activate Telegram & sync commands"}</button><p role="status">{msg}</p></section>;}
