@@ -34,13 +34,15 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<boolean>}) {
     const native=globalThis as unknown as {TextDetector?:new()=>Detector;BarcodeDetector?:new(options:{formats:string[]})=>Detector};
     let detector:Detector|undefined;
     let previous:Uint8ClampedArray|undefined;
+    const probe=document.createElement("canvas");probe.width=64;probe.height=24;
+    const capture=document.createElement("canvas");
     
     
     setReady(false); setGreen(false); last.current=""; 
     async function start(){
       try {
         setStatus("Starting camera…");
-        stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:laptop?1920:2560},height:{ideal:laptop?1080:1440}}});
+        stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:laptop?1920:1280},height:{ideal:laptop?1080:720},frameRate:{ideal:laptop?30:24,max:30}}});
         if(stopped){stream.getTracks().forEach(t=>t.stop());return;}
         const v=video.current;
         if(!v)return;
@@ -55,7 +57,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<boolean>}) {
         if(method==="ocr"){
         setStatus("Loading OCR engine…");
         const {createWorker,PSM}=await import("tesseract.js");
-        worker=await createWorker("eng", 1, {logger: m => { if(!stopped) setPhase(m.status+" "+Math.round((m.progress||0)*100)+"%"); }});
+        worker=await createWorker("eng", 1, {logger: m => { if(!stopped && m.status!=="recognizing text") setPhase(m.status+" "+Math.round((m.progress||0)*100)+"%"); }});
         if(stopped){await worker.terminate();return;}
         await worker.setParameters({tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789* ",tessedit_pageseg_mode:PSM.SPARSE_TEXT});
         }
@@ -73,7 +75,6 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<boolean>}) {
           busy=true; window.clearTimeout(timer); setManual(true);
           try{
             if(v.readyState>=2&&v.videoWidth){
-              const probe=document.createElement("canvas");probe.width=64;probe.height=24;
               const pc=probe.getContext("2d",{willReadFrequently:true});
               if(!pc)return;
               pc.drawImage(v,0,0,v.videoWidth,v.videoHeight,0,0,64,24);
@@ -83,11 +84,11 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<boolean>}) {
               const stable=!!previous&&change/(64*24)<14;previous=pixels;
               if(!laptop&&edges<5){setStatus("Show printed roll number");return;}
               if(!laptop&&modeRef.current==="capture"&&!stable&&frame===0){frame++;return;}
-              const c=document.createElement("canvas");
+              const c=capture;
               const regions=laptop?[[0,.45,.80,.55],[.15,.25,.70,.50],[0,0,1,1],[.25,.35,.50,.35],[0,.25,1,.75],[.35,.35,.65,.65]]:[[0,.45,.80,.55],[0,0,1,1],[.15,.20,.70,.65],[0,.25,1,.75],[0,.15,.65,.60],[.35,.35,.65,.65]];
               const [rx,ry,rw,rh]=method==="barcode"?[0,0,1,1]:regions[frame%regions.length];frame++;
               const w=Math.round(v.videoWidth*rw),h=Math.round(v.videoHeight*rh);
-              const scale=laptop&&method==="ocr"?Math.min(2.5,1200/w,800/h):Math.min(3,Math.max(1,(rw===1?1800:1400)/w));
+              const scale=laptop&&method==="ocr"?Math.min(2.5,1200/w,800/h):Math.min(1.8,1000/w,650/h);
               c.width=Math.round(w*scale);c.height=Math.round(h*scale);
               const ctx=c.getContext("2d");
               if(!ctx)throw new Error("Canvas unavailable");
@@ -109,7 +110,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<boolean>}) {
               if(stopped)return;
               let matches=extract(result.data.text);
               // Retry difficult frames with adaptive local thresholding.
-              if(matches.length===0&&worker&&(!laptop||misses%3===2)){
+              if(matches.length===0&&worker&&(laptop?misses%3===2:misses%5===4)){
                 const im=ctx.getImageData(0,0,c.width,c.height);
                 const W=c.width,H=c.height,stride=W+1;
                 const integral=new Float64Array(stride*(H+1));
@@ -146,11 +147,11 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<boolean>}) {
                     if(!stopped){setZoom(1);await changeZoom(1);frame=0;}
                   }else{setGreen(false);setStatus("Remove ID card for next scan");}
                 }
-              }else{setGreen(false);misses++;if(misses>=4){candidate="";confirmations=0;last.current="";}if(misses%2===0){await changeZoom(misses%6===0?1:misses%6===2?1.5:2);}
+              }else{setGreen(false);misses++;if(misses>=4){candidate="";confirmations=0;last.current="";}if(misses%(laptop?2:6)===0){await changeZoom(misses%6===0?1:misses%6===2?1.5:2);}
                 setStatus("Searching printed roll · adaptive focus");}
             }
           }catch(e){if(!stopped){setStatus("Text recognition failed. Restart camera.");setPhase(e instanceof Error?e.message:"OCR error");}}
-          finally{busy=false;if(!stopped){setManual(false);timer=window.setTimeout(()=>void scan(),laptop?80:60);}}
+          finally{busy=false;if(!stopped){setManual(false);timer=window.setTimeout(()=>void scan(),laptop?80:350);}}
           
         }
         
