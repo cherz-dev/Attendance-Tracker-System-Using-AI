@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Worker } from "tesseract.js";
 
-export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
+export function Scanner({onCode}: {onCode:(code:string)=>Promise<boolean>}) {
   const video = useRef<HTMLVideoElement>(null);
   const callback = useRef(onCode);
   callback.current = onCode;
@@ -27,7 +27,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
   const startAuto=useRef<()=>void>(()=>{});
   useEffect(()=>{
     let stopped=false, stream:MediaStream|undefined, worker:Worker|undefined, timer=0, busy=false;
-    let frame=0, misses=0, zoomLevel=1, started=performance.now();
+    let frame=0, misses=0, pauseUntil=0, zoomLevel=1, started=performance.now();
     const laptop=!/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
     let candidate="", confirmations=0;
     type Detector = {detect:(source:HTMLCanvasElement)=>Promise<Array<{rawValue?:string;rawText?:string}>>};
@@ -36,7 +36,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
     let previous:Uint8ClampedArray|undefined;
     
     
-    setReady(false); setGreen(false); 
+    setReady(false); setGreen(false); last.current=""; 
     async function start(){
       try {
         setStatus("Starting camera…");
@@ -69,6 +69,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
         setReady(true);setStatus("Ready for next student");
         async function scan(){
           if(stopped||(!worker&&!detector)||!v||busy)return;
+          if(Date.now()<pauseUntil){timer=window.setTimeout(()=>void scan(),250);return;}
           busy=true; window.clearTimeout(timer); setManual(true);
           try{
             if(v.readyState>=2&&v.videoWidth){
@@ -134,13 +135,15 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<void>}) {
                 misses=0;
                 if(laptop&&method==="ocr"){if(candidate===roll)confirmations++;else{candidate=roll;confirmations=1;}const exact=new RegExp("(?:^|[^A-Z0-9])\\*?"+roll+"\\*?(?:$|[^A-Z0-9])").test(result.data.text.toUpperCase());if(confirmations<2&&!(exact&&result.data.confidence>=85)){setStatus("Confirming "+roll+" · hold card steady");return;}}
                 {
-                  setGreen(true);setStatus(roll);
+                  setGreen(false);setStatus("Detected "+roll+" · checking database…");
                   if(last.current!==roll){
                     last.current=roll;
                     setElapsed("Detection: "+((performance.now()-started)/1000).toFixed(2)+" s");
-                    await callback.current(roll);
+                    const saved=await callback.current(roll);
+                    if(stopped)return;
+                    setGreen(saved);setStatus(saved?"Server confirmed · "+roll:"Not saved · check result below");pauseUntil=Date.now()+3500;
                     setElapsed("Detection + submission: "+((performance.now()-started)/1000).toFixed(2)+" s");started=performance.now();
-                    if(!stopped){setGreen(false);setZoom(1);await changeZoom(1);frame=0;setStatus("Ready for next student");}
+                    if(!stopped){setZoom(1);await changeZoom(1);frame=0;}
                   }else{setGreen(false);setStatus("Remove ID card for next scan");}
                 }
               }else{setGreen(false);misses++;if(misses>=4){candidate="";confirmations=0;last.current="";}if(misses%2===0){await changeZoom(misses%6===0?1:misses%6===2?1.5:2);}
