@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { Shell } from "@/components/Shell";
-import { WhatsAppDesk } from "@/components/WhatsAppDesk";
+import { TelegramDesk } from "@/components/TelegramDesk";
 import { StudentRequests } from "@/components/StudentRequests";
 import { AdminDesk } from "@/components/AdminDesk";
 
@@ -13,7 +13,7 @@ export default async function AdminPage() {
   if (user.role !== "admin") redirect("/");
   return (
     <Shell name={user.name} role={user.role}>
-      <WhatsAppDesk />
+      <TelegramDesk />
       <StudentRequests />
       <AdminDesk />
     </Shell>
