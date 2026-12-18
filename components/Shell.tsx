@@ -17,8 +17,8 @@ export function Shell({ name, role, children }: { name: string; role: string; ch
     if(window.matchMedia("(prefers-reduced-motion: reduce)").matches||["/scan","/biometric","/classroom-qr"].includes(path))return;
     const root=document.querySelector("main.shell");if(!root)return;
     const seen=new WeakSet<Element>();
-    const observer=new IntersectionObserver(entries=>{for(const e of entries){if(e.isIntersecting){e.target.classList.add("motion-visible");observer.unobserve(e.target);}}},{threshold:0.08});
-    function attach(){root!.querySelectorAll(".card,.dashboard-hero,.dashboard-details,.activity-row").forEach(el=>{if(seen.has(el))return;seen.add(el);if(el.getBoundingClientRect().top>window.innerHeight){el.classList.add("motion-reveal");observer.observe(el);}});}
+    const observer=new IntersectionObserver(entries=>{let i=0;for(const e of entries){if(e.isIntersecting){(e.target as HTMLElement).style.setProperty("--motion-index",String(Math.min(i++,7)));e.target.classList.add("motion-visible");observer.unobserve(e.target);}}},{threshold:0.08});
+    function attach(){root!.querySelectorAll(".card,.dashboard-hero,.dashboard-details,.activity-row,tbody tr").forEach(el=>{if(seen.has(el))return;seen.add(el);if(el.getBoundingClientRect().top>window.innerHeight){el.classList.add("motion-reveal");observer.observe(el);}});}
     attach();const mutations=new MutationObserver(attach);mutations.observe(root,{childList:true,subtree:true});
     return()=>{observer.disconnect();mutations.disconnect();root.querySelectorAll(".motion-reveal,.motion-visible").forEach(el=>el.classList.remove("motion-reveal","motion-visible"));};
   },[path]);
@@ -47,7 +47,7 @@ export function Shell({ name, role, children }: { name: string; role: string; ch
         <div className="brand-mark" style={{ marginRight: "auto" }}><span className="brand-symbol" aria-hidden="true">H</span><div className="brand-copy"><strong>HALLMARK AI</strong><div className="muted">Attendance workspace · {role}</div></div></div>
         <nav>
           {links.map((l) => (
-            <Link key={l.href} href={l.href} className={path === l.href ? "active" : ""}>{l.label}</Link>
+            <Link key={l.href} href={l.href} aria-current={path===l.href?"page":undefined} className={path === l.href ? "active" : ""}>{l.label}</Link>
           ))}
         </nav>
         <LiveClock />
