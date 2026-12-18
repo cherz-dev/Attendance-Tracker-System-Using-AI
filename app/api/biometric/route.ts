@@ -1,3 +1,4 @@
+import {hasClassroom,consumeClassroom} from "@/lib/classroom-qr";
 import {notifyTelegram} from "@/lib/telegram";
 import { NextResponse } from "next/server";
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from "@simplewebauthn/server";
@@ -16,6 +17,7 @@ export async function POST(req:Request){
  const active=await query("select roll_no from students where roll_no=$1 and active=true",[user.roll_no]);
  if(!active.length)return NextResponse.json({error:"Student inactive"},{status:403});
  const {action,response}=await req.json();
+ if((action==="authenticate-options"||action==="authenticate-verify")&&!await hasClassroom(user.id))return NextResponse.json({error:"Scan a valid classroom QR first."},{status:403});
  const keys=await query<Key>("select credential_id,public_key,counter from attendance_passkeys where user_id=$1",[user.id]);
  if(action==="status")return NextResponse.json({registered:keys.length>0});
  if(action==="register-options" || action==="authenticate-options"){
@@ -45,6 +47,7 @@ export async function POST(req:Request){
  if(!result.verified)throw new Error("Verification failed");
  const updated=await query("update attendance_passkeys set counter=$1 where credential_id=$2 and user_id=$3 and counter=$4 returning credential_id",[result.authenticationInfo.newCounter,key.credential_id,user.id,key.counter]);
  if(!updated.length)throw new Error("Credential changed");
+ if(!await consumeClassroom(user.id))return NextResponse.json({error:"Classroom QR expired or already used. Scan again."},{status:403});
  return NextResponse.json(await recordScan(user.roll_no,"passkey:"+key.credential_id,user));
  }catch(e){await notifyTelegram("Biometric error","Verification operation failed");console.error("Passkey operation failed",e instanceof Error?e.message:"unknown");return NextResponse.json({error:"Biometric operation failed. Check setup or try again."},{status:400});}
 }
