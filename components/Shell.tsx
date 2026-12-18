@@ -7,8 +7,8 @@ import { usePathname, useRouter } from "next/navigation";
 export function Shell({ name, role, children }: { name: string; role: string; children: React.ReactNode }) {
 
   const [dark,setDark]=useState(false);
-  const [palette,setPalette]=useState("signature");
-  useEffect(()=>{const saved=localStorage.getItem("hallmark-palette");if(saved&&["signature","cream","red","blue","soil","java","midnight"].includes(saved))setPalette(saved);},[]);
+  const [palette,setPalette]=useState("sand");
+  useEffect(()=>{const saved=localStorage.getItem("hallmark-palette");if(saved&&["sand","signature","cream","red","blue","soil","java","midnight"].includes(saved))setPalette(saved);},[]);
   useEffect(()=>{document.documentElement.dataset.palette=palette;},[palette]);
   useEffect(()=>{const saved=localStorage.getItem("hallmark-theme");setDark(saved?saved==="dark":window.matchMedia("(prefers-color-scheme: dark)").matches);},[]);
   useEffect(()=>{document.documentElement.dataset.theme=dark?"dark":"light";},[dark]);
@@ -42,7 +42,7 @@ export function Shell({ name, role, children }: { name: string; role: string; ch
           ))}
         </nav>
         <LiveClock />
-        <select aria-label="Colour theme" value={palette} style={{width:"auto",maxWidth:"100%"}} onChange={e=>{setPalette(e.target.value);localStorage.setItem("hallmark-palette",e.target.value);}}>{[["signature","Signature palette"],["cream","Transparent Yellow"],["red","Sceptre Red"],["blue","Cerulean Blue"],["soil","Potting Soil"],["java","Java Brown"],["midnight","Midnight Indigo"]].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>
+        <select aria-label="Colour theme" value={palette} style={{width:"auto",maxWidth:"100%"}} onChange={e=>{setPalette(e.target.value);localStorage.setItem("hallmark-palette",e.target.value);}}>{[["sand","Sand & Chocolate"],["signature","Signature palette"],["cream","Transparent Yellow"],["red","Sceptre Red"],["blue","Cerulean Blue"],["soil","Potting Soil"],["java","Java Brown"],["midnight","Midnight Indigo"]].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>
         <button className="btn secondary" type="button" aria-label="Toggle dark mode" onClick={()=>{localStorage.setItem("hallmark-theme",dark?"light":"dark");setDark(!dark);}}>{dark?"☀ Light":"☾ Dark"}</button>
         <span className="muted">{name}</span>
         <button className="btn secondary" type="button" onClick={() => void logout()}>Logout</button>
