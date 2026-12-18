@@ -173,10 +173,11 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<boolean>}) {
       <button type="button" className={mode==="capture"?"btn":"btn secondary"} onClick={()=>changeMode("capture")}>Auto Capture</button>
       <button type="button" className={mode==="auto"?"btn":"btn secondary"} onClick={()=>changeMode("auto")}>Auto Scan</button>
     </div>
-    <div style={{position:"relative",width:"100%",aspectRatio:ratio,background:"#111",overflow:"hidden",borderRadius:12}}>
-      <video ref={video} autoPlay muted playsInline style={{width:"100%",height:"100%",objectFit:"contain",transform:"scale("+zoom+")",transformOrigin:"25% 75%",transition:"transform 180ms ease"}}/>
+    <div className="scan-stage" style={{position:"relative",width:"100%",aspectRatio:ratio,background:"var(--ink)",overflow:"hidden",borderRadius:12}}>
+      <video ref={video} autoPlay muted playsInline style={{width:"100%",height:"100%",objectFit:"contain",transform:"scale("+zoom+")",transformOrigin:"25% 75%"}}/>
+      <span className="barcode-sweep" aria-hidden="true" />
     </div>
-    <p role="status" style={{fontWeight:800,color:green?"#166534":undefined}}>{status}</p>
+    <p role="status" className={green?"good":undefined} style={{fontWeight:800}}>{status}</p>
     <p className="muted">Show the full ID card. Printed roll below the barcode is detected automatically. </p>
     {!ready&&<p className="muted">{phase}</p>}
     {ready&&!green&&quality&&<p className="muted">{quality}</p>}

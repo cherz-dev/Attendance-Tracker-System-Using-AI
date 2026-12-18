@@ -17,7 +17,7 @@ export function PasswordField({
 }) {
   const [show, setShow] = useState(false);
   return (
-    <div style={{ display: "flex", gap: 8 }}>
+    <div className="password-field" style={{ display: "flex", gap: 8 }}>
       <input
         type={show ? "text" : "password"}
         placeholder={placeholder}
@@ -26,7 +26,7 @@ export function PasswordField({
         required={required}
         minLength={minLength}
       />
-      <button className="btn secondary" type="button" onClick={() => setShow((s) => !s)}>
+      <button className={"btn secondary" + (show ? " is-shown" : "")} type="button" onClick={() => setShow((s) => !s)}>
         {show ? "Hide" : "Show"}
       </button>
     </div>

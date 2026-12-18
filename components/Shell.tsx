@@ -45,7 +45,7 @@ export function Shell({ name, role, children }: { name: string; role: string; ch
     <div>
       <header className="app">
         <div className="brand-mark" style={{ marginRight: "auto" }}><span className="brand-symbol" aria-hidden="true">H</span><div className="brand-copy"><strong>HALLMARK AI</strong><div className="muted">Attendance workspace · {role}</div></div></div>
-        <nav>
+        <nav className="mobile-nav">
           {links.map((l) => (
             <Link key={l.href} href={l.href} aria-current={path===l.href?"page":undefined} className={path === l.href ? "active" : ""}>{l.label}</Link>
           ))}
@@ -56,7 +56,7 @@ export function Shell({ name, role, children }: { name: string; role: string; ch
         <span className="muted">{name}</span>
         <button className="btn secondary" type="button" onClick={() => void logout()}>Logout</button>
       </header>
-      <main className={"shell"+(["/scan","/biometric","/classroom-qr"].includes(path)?"":" motion-page")} key={path}>{children}</main>
+      <main className="shell" key={path}>{children}</main>
     </div>
   );
 }

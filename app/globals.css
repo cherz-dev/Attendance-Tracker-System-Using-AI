@@ -179,29 +179,165 @@ body{background:radial-gradient(ellipse at 12% 0%,color-mix(in srgb,var(--theme-
 :root:not([data-palette])[data-theme="dark"],:root[data-palette="sand"][data-theme="dark"]{--bg:#3E000C;--surface:#591925;--ink:#FFECD1;--muted:#efd0b6;--line:#93636a;--primary:#FFECD1;--primary-fg:#3E000C;--accent:#FFECD1}
 
 
-/* Motion system V2 */
-:root{--motion-speed:1;--motion-fast:calc(120ms * var(--motion-speed));--motion-normal:calc(200ms * var(--motion-speed));--motion-medium:calc(320ms * var(--motion-speed));--motion-slow:calc(500ms * var(--motion-speed));--motion-expo:cubic-bezier(.16,1,.3,1);--motion-spring:cubic-bezier(.34,1.56,.64,1);--motion-standard:cubic-bezier(.2,.7,.2,1)}
-html{scroll-behavior:smooth;scroll-padding-top:110px}
-.motion-page{animation:motion-enter var(--motion-medium) var(--motion-expo) both}
-.motion-reveal.motion-visible{animation:motion-enter var(--motion-slow) var(--motion-expo) both;animation-delay:calc(var(--motion-index,0) * 50ms * var(--motion-speed))}
-.motion-page .dashboard-hero{position:relative;overflow:hidden}
-.motion-page .dashboard-hero::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 25%,color-mix(in srgb,var(--theme-on) 10%,transparent) 48%,transparent 70%);animation:motion-glint calc(var(--motion-slow) * 2) var(--motion-standard) both}
-.btn,header.app nav a{transition:transform var(--motion-fast) var(--motion-standard),background-color var(--motion-normal),color var(--motion-normal),border-color var(--motion-normal)}
-.btn:active:not(:disabled){transform:scale(.97)}
-input,select,textarea{transition:border-color var(--motion-normal),background-color var(--motion-normal),color var(--motion-normal)}
-input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
-body,.card,header.app,.dashboard-details,th{transition:background-color var(--motion-medium),color var(--motion-medium),border-color var(--motion-medium)}
-.clock-time{font-variant-numeric:tabular-nums;min-width:12ch}
-.barcode-sweep{animation:barcode-sweep calc(var(--motion-slow) * 2) var(--motion-standard) infinite alternate}
-.scan-feedback{animation:motion-enter var(--motion-medium) var(--motion-expo) both}
-.scan-feedback[data-kind="success"] .scan-symbol{animation:motion-pop var(--motion-medium) var(--motion-spring) both}
-.scan-feedback[data-kind="error"] .scan-symbol{animation:motion-shake var(--motion-medium) var(--motion-standard)}
-.scan-feedback[data-kind="warning"] .scan-symbol{animation:motion-pop var(--motion-medium) var(--motion-standard)}
-.scan-toast{animation:motion-enter var(--motion-medium) var(--motion-expo) both}
-@media(hover:hover) and (pointer:fine){.btn:hover:not(:disabled){transform:translateY(-2px)}.metric:hover{transform:translateY(-2px)}}
-@keyframes motion-enter{from{opacity:.65;transform:translateY(8px)}to{opacity:1;transform:none}}
-@keyframes motion-glint{from{transform:translateX(-110%)}to{transform:translateX(110%)}}
-@keyframes motion-pop{from{transform:scale(.75);opacity:.6}to{transform:scale(1);opacity:1}}
-@keyframes motion-shake{0%,100%{transform:none}25%,75%{transform:translateX(-4px)}50%{transform:translateX(4px)}}
-@keyframes barcode-sweep{from{transform:translateY(-35px)}to{transform:translateY(35px)}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}.motion-reveal{opacity:1;transform:none}}
+/* Motion tokens, interactions, route transitions, reduced motion */
+:root {
+  --motion-speed: 1;
+  --dur-1: calc(120ms * var(--motion-speed));
+  --dur-2: calc(200ms * var(--motion-speed));
+  --dur-3: calc(320ms * var(--motion-speed));
+  --dur-4: calc(500ms * var(--motion-speed));
+  --motion-fast: var(--dur-1);
+  --motion-normal: var(--dur-2);
+  --motion-medium: var(--dur-3);
+  --motion-slow: var(--dur-4);
+  --ease-out-expo: cubic-bezier(.16, 1, .3, 1);
+  --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+  --ease-standard: cubic-bezier(.2, .7, .2, 1);
+  --motion-expo: var(--ease-out-expo);
+  --motion-spring: var(--ease-spring);
+  --motion-standard: var(--ease-standard);
+}
+html { scroll-behavior: smooth; scroll-padding-top: 110px; }
+
+.route-stage { view-transition-name: hallmark-page; }
+::view-transition-old(hallmark-page) { animation: vt-out var(--dur-3) var(--ease-out-expo) both; }
+::view-transition-new(hallmark-page) { animation: vt-in var(--dur-3) var(--ease-out-expo) both; }
+.motion-page { animation: motion-enter var(--dur-3) var(--ease-out-expo) both; }
+.motion-reveal { opacity: 0; }
+.motion-reveal.motion-visible {
+  animation: motion-enter var(--dur-4) var(--ease-out-expo) both;
+  animation-delay: calc(var(--motion-index, 0) * 50ms * var(--motion-speed));
+}
+
+.btn, header.app nav a, .password-field .btn {
+  transition: transform var(--dur-1) var(--ease-standard), background-color var(--dur-2) var(--ease-standard), color var(--dur-2) var(--ease-standard), border-color var(--dur-2) var(--ease-standard), box-shadow var(--dur-2) var(--ease-standard);
+}
+.btn:hover:not(:disabled) { transform: translateY(-1px); }
+.btn:active:not(:disabled) { transform: scale(.97); }
+.btn:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+  animation: focus-ring var(--dur-2) var(--ease-out-expo);
+}
+input, select, textarea {
+  transition: border-color var(--dur-2) var(--ease-standard), box-shadow var(--dur-2) var(--ease-standard), background-color var(--dur-3) var(--ease-standard), color var(--dur-3) var(--ease-standard);
+}
+input:focus, select:focus, textarea:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 28%, transparent);
+}
+.password-field .is-shown { transform: scale(1.03); }
+
+.session-tabs { position: relative; display: grid; grid-template-columns: 1fr 1fr; }
+.session-tabs::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 8px);
+  border-radius: 10px;
+  background: var(--primary);
+  transform: translateX(0);
+  transition: transform var(--dur-3) var(--ease-out-expo);
+}
+.session-tabs[data-active="break"]::before { transform: translateX(calc(100% + 8px)); }
+.session-tabs .btn,
+.session-tabs .btn.secondary,
+.session-tabs .btn:not(.secondary) {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+}
+.session-tabs .btn:not(.secondary) { color: var(--primary-fg); }
+
+body, .card, header.app, .dashboard-details, .metric, .site-clock, th, .btn.secondary {
+  transition: background-color var(--dur-3) var(--ease-standard), color var(--dur-3) var(--ease-standard), border-color var(--dur-3) var(--ease-standard);
+}
+.clock-time { font-variant-numeric: tabular-nums; min-width: 12ch; }
+.dashboard-hero { position: relative; overflow: hidden; }
+.dashboard-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 30%, color-mix(in srgb, var(--theme-on) 16%, transparent) 48%, transparent 66%);
+  transform: translateX(-120%);
+  animation: motion-glint calc(var(--dur-4) * 1.6) var(--ease-standard) .2s both;
+}
+.attendance-ring circle:last-child { transition: stroke-dashoffset var(--dur-4) var(--ease-out-expo); }
+
+tbody tr { transition: background-color var(--dur-2) var(--ease-standard); }
+.skeleton {
+  display: inline-block;
+  min-width: 7ch;
+  border-radius: 8px;
+  color: transparent;
+  background: linear-gradient(90deg, var(--line), var(--surface), var(--line));
+  background-size: 200% 100%;
+  animation: shimmer calc(var(--dur-4) * 2.4) linear infinite;
+}
+.empty-state { animation: motion-enter var(--dur-3) var(--ease-out-expo) both; }
+
+.scan-stage { position: relative; }
+.scan-stage .barcode-sweep {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  height: 2px;
+  top: 42%;
+  background: var(--accent, var(--primary));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent, var(--primary)) 70%, transparent);
+  animation: barcode-sweep calc(var(--dur-4) * 2.2) var(--ease-standard) infinite alternate;
+  pointer-events: none;
+}
+.scan-feedback { animation: motion-enter var(--dur-3) var(--ease-out-expo) both; }
+.scan-feedback[data-kind="success"] { animation: flash-good var(--dur-4) var(--ease-standard), motion-enter var(--dur-3) var(--ease-out-expo); }
+.scan-feedback[data-kind="warning"] { animation: flash-warn var(--dur-4) var(--ease-standard), motion-enter var(--dur-3) var(--ease-out-expo); }
+.scan-feedback[data-kind="error"] { animation: flash-bad var(--dur-3) var(--ease-standard), motion-enter var(--dur-3) var(--ease-out-expo); }
+.scan-feedback[data-kind="error"] .scan-symbol { animation: motion-shake var(--dur-3) var(--ease-standard); }
+.scan-check { color: var(--good); }
+.scan-check path {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 28;
+  animation: check-draw var(--dur-3) var(--ease-out-expo) forwards;
+}
+.scan-toast {
+  animation: toast-in var(--dur-3) var(--ease-out-expo) both;
+}
+.mobile-nav { transition: transform var(--dur-3) var(--ease-out-expo), opacity var(--dur-2) var(--ease-standard); }
+
+@keyframes motion-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes vt-out { to { opacity: 0; transform: translateY(-6px); } }
+@keyframes vt-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes motion-glint { from { transform: translateX(-120%); } to { transform: translateX(120%); } }
+@keyframes motion-shake { 0%, 100% { transform: none; } 25%, 75% { transform: translateX(-4px); } 50% { transform: translateX(4px); } }
+@keyframes barcode-sweep { from { transform: translateY(-28px); } to { transform: translateY(28px); } }
+@keyframes check-draw { to { stroke-dashoffset: 0; } }
+@keyframes focus-ring { from { outline-offset: 6px; } to { outline-offset: 3px; } }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes flash-good { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--good) 45%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
+@keyframes flash-warn { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--warn) 45%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
+@keyframes flash-bad { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bad) 45%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
+
+@media (hover: hover) and (pointer: fine) {
+  .metric { transition: transform var(--dur-2) var(--ease-out-expo), box-shadow var(--dur-2) var(--ease-standard), background-color var(--dur-3), border-color var(--dur-3); }
+  .metric:hover { transform: translateY(-2px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+  .motion-reveal { opacity: 1; transform: none; }
+  ::view-transition-old(hallmark-page),
+  ::view-transition-new(hallmark-page) { animation: none; }
+}
