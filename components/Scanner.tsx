@@ -29,7 +29,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<boolean>}) {
     let stopped=false, stream:MediaStream|undefined, worker:Worker|undefined, timer=0, busy=false;
     let frame=0, misses=0, pauseUntil=0, zoomLevel=1, started=performance.now();
     const laptop=!/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-    let candidate="", confirmations=0;
+    
     type Detector = {detect:(source:HTMLCanvasElement)=>Promise<Array<{rawValue?:string;rawText?:string}>>};
     const native=globalThis as unknown as {TextDetector?:new()=>Detector;BarcodeDetector?:new(options:{formats:string[]})=>Detector};
     let detector:Detector|undefined;
@@ -134,7 +134,8 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<boolean>}) {
               if(match){
                 const roll=match;
                 misses=0;
-                if(laptop&&method==="ocr"){if(candidate===roll)confirmations++;else{candidate=roll;confirmations=1;}const exact=new RegExp("(?:^|[^A-Z0-9])\\*?"+roll+"\\*?(?:$|[^A-Z0-9])").test(result.data.text.toUpperCase());if(confirmations<2&&!(exact&&result.data.confidence>=85)){setStatus("Confirming "+roll+" · hold card steady");return;}}
+
+                // Submit a single unambiguous roll immediately on desktop, without a second OCR pass.
                 {
                   setGreen(false);setStatus("Detected "+roll+" · checking database…");
                   if(last.current!==roll){
@@ -147,7 +148,7 @@ export function Scanner({onCode}: {onCode:(code:string)=>Promise<boolean>}) {
                     if(!stopped){setZoom(1);await changeZoom(1);frame=0;}
                   }else{setGreen(false);setStatus("Remove ID card for next scan");}
                 }
-              }else{setGreen(false);misses++;if(misses>=4){candidate="";confirmations=0;last.current="";}if(misses%(laptop?2:6)===0){await changeZoom(misses%6===0?1:misses%6===2?1.5:2);}
+              }else{setGreen(false);misses++;if(misses>=4){last.current="";}if(misses%(laptop?2:6)===0){await changeZoom(misses%6===0?1:misses%6===2?1.5:2);}
                 setStatus("Searching printed roll · adaptive focus");}
             }
           }catch(e){if(!stopped){setStatus("Text recognition failed. Restart camera.");setPhase(e instanceof Error?e.message:"OCR error");}}
