@@ -1,6 +1,7 @@
+import {getGreen} from "./green-config";
 export async function notifyWhatsApp(event:string,detail:string):Promise<boolean>{
- const {GREEN_API_URL:url,GREEN_API_INSTANCE:id,GREEN_API_TOKEN:token,GREEN_API_CHAT_ID:chat}=process.env;
- if(!url||!id||!token||!chat)return false;
+ const {url,id,token,chat,enabled}=await getGreen();
+ if(!enabled||!url||!id||!token||!chat)return false;
  try{
  const base=new URL(url);
  if(base.protocol!=="https:"||!/(^|\.)(green-api\.com|greenapi\.com)$/.test(base.hostname)||base.username||base.password||!/^\d+$/.test(id)||!/^\d+(?:-\d+)?@g\.us$/.test(chat))return false;
