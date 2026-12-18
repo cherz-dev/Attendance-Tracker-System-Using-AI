@@ -13,6 +13,15 @@ export function Shell({ name, role, children }: { name: string; role: string; ch
   useEffect(()=>{const saved=localStorage.getItem("hallmark-theme");setDark(saved?saved==="dark":window.matchMedia("(prefers-color-scheme: dark)").matches);},[]);
   useEffect(()=>{document.documentElement.dataset.theme=dark?"dark":"light";},[dark]);
   const path = usePathname();
+  useEffect(()=>{
+    if(window.matchMedia("(prefers-reduced-motion: reduce)").matches||["/scan","/biometric","/classroom-qr"].includes(path))return;
+    const root=document.querySelector("main.shell");if(!root)return;
+    const seen=new WeakSet<Element>();
+    const observer=new IntersectionObserver(entries=>{for(const e of entries){if(e.isIntersecting){e.target.classList.add("motion-visible");observer.unobserve(e.target);}}},{threshold:0.08});
+    function attach(){root!.querySelectorAll(".card,.dashboard-hero,.dashboard-details,.activity-row").forEach(el=>{if(seen.has(el))return;seen.add(el);if(el.getBoundingClientRect().top>window.innerHeight){el.classList.add("motion-reveal");observer.observe(el);}});}
+    attach();const mutations=new MutationObserver(attach);mutations.observe(root,{childList:true,subtree:true});
+    return()=>{observer.disconnect();mutations.disconnect();root.querySelectorAll(".motion-reveal,.motion-visible").forEach(el=>el.classList.remove("motion-reveal","motion-visible"));};
+  },[path]);
   const router = useRouter();
   const links = [
     { href: "/", label: "Board" },
@@ -47,7 +56,7 @@ export function Shell({ name, role, children }: { name: string; role: string; ch
         <span className="muted">{name}</span>
         <button className="btn secondary" type="button" onClick={() => void logout()}>Logout</button>
       </header>
-      <main className="shell">{children}</main>
+      <main className={"shell"+(["/scan","/biometric","/classroom-qr"].includes(path)?"":" motion-page")} key={path}>{children}</main>
     </div>
   );
 }
